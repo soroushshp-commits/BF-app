@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">FurnaceSim</string>
+    <string name="nav_3d_furnace">3D Thermal</string>
+    <string name="nav_graphs">Live Graphs</string>
+    <string name="nav_chemistry">Chemistry</string>
+    <string name="nav_controls">Parameters</string>
+    <string name="kpi_hot_metal">Hot Metal</string>
+    <string name="kpi_raft">Flame Temp</string>
+    <string name="kpi_delta_p">Pressure Drop</string>
+    <string name="kpi_eta_co">Gas Util. ηCO</string>
+    <string name="action_play">Run simulation</string>
+    <string name="action_pause">Pause simulation</string>
+    <string name="action_reset">Reset defaults</string>
+    <string name="toggle_cutaway">Cutaway Shell</string>
+    <string name="toggle_vectors">Flow Vectors</string>
+    <string name="toggle_zones">Thermal Zones</string>
+    <string name="toggle_auto_rotate">Auto Spin</string>
+    <string name="reset_camera">Reset 3D View</string>
+</resources>

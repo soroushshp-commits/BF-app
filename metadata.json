@@ -1,0 +1,6 @@
+{
+  "name": "FurnaceSim",
+  "description": "Real-time ironmaking blast furnace process simulator with 3D thermal zone visualization, gas flow and pressure vectors, chemical kinetics, and live telemetry charts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

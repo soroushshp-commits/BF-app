@@ -1,0 +1,296 @@
+package com.example
+
+import com.example.simulation.BlastFurnaceInputs
+import com.example.simulation.BlastFurnacePhysicsEngine
+import com.example.simulation.BurdenShapeMode
+import com.example.simulation.CohesiveZoneShape
+import com.example.simulation.InputGasComposition
+import com.example.simulation.MaterialInputs
+import com.example.simulation.SimulationSnapshot
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BlastFurnacePhysicsTest {
+
+    @Test
+    fun `gas slag hot metal ore and coke percentages sum to 100`() {
+        val snap = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        val topGasSum = snap.topGasComp.run { coPct + co2Pct + h2Pct + n2Pct + h2oPct }
+        assertEquals(100f, topGasSum, 0.2f)
+
+        val racewayGasSum = snap.racewayGasComp.run { coPct + co2Pct + h2Pct + n2Pct + h2oPct }
+        assertEquals(100f, racewayGasSum, 0.2f)
+
+        val slagSum = snap.slagComp.run { caoPct + sio2Pct + al2o3Pct + mgoPct + feoPct + mnoPct + sulfurPct }
+        assertEquals(100f, slagSum, 0.2f)
+
+        val hmSum = snap.hotMetalComp.run { fePct + cPct + siPct + mnPct + pPct + sPct }
+        assertEquals(100f, hmSum, 0.2f)
+
+        val oreSum = snap.oreComp.run { fe2o3Pct + fe3o4Pct + feoPct + sio2Pct + al2o3Pct + gangueCaOMgOPct + moistureLoiPct }
+        assertEquals(100f, oreSum, 0.2f)
+
+        val cokeSum = snap.cokeComp.run { fixedCarbonPct + ashSio2Al2o3Pct + volatileMatterPct + moisturePct + sulfurPct }
+        assertEquals(100f, cokeSum, 0.2f)
+    }
+
+    @Test
+    fun `higher blast temperature and oxygen enrichment increases RAFT and hot metal output`() {
+        val base = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+        val boosted = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(
+                blastTempC = 1280f,
+                oxygenEnrichmentPct = 7.0f,
+                materials = MaterialInputs(
+                    inputGas = InputGasComposition().withField(o2 = 28.0f)
+                )
+            ),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        assertTrue(boosted.racewayAdiabaticFlameTempC > base.racewayAdiabaticFlameTempC)
+        assertTrue(boosted.hotMetalProductionTph > base.hotMetalProductionTph)
+        assertEquals(24, boosted.axialProfile.size)
+        assertEquals(6, boosted.zones.size)
+        assertEquals(8, boosted.reactions.size)
+    }
+
+    @Test
+    fun `v-shape center coke promotes stronger central gas flow and lower deltaP than w-shape`() {
+        val vShape = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(
+                burdenShapeMode = BurdenShapeMode.V_SHAPE,
+                centerCokeRatioPct = 25f
+            ),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+        val wShape = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(
+                burdenShapeMode = BurdenShapeMode.W_SHAPE,
+                centerCokeRatioPct = 4f
+            ),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        assertEquals(13, vShape.radialBurdenProfile.size)
+        assertTrue(vShape.centralGasFlowIndex > wShape.centralGasFlowIndex)
+        assertTrue(vShape.totalPressureDropKPa < wShape.totalPressureDropKPa)
+        assertEquals(CohesiveZoneShape.INVERTED_V, vShape.cohesiveZoneShape)
+        assertEquals(CohesiveZoneShape.W_ARCH, wShape.cohesiveZoneShape)
+    }
+
+    @Test
+    fun `mn ore fe-mn ore and 100-pct coke ash drive calculated slag basicity and outputs`() {
+        val baseInputs = BlastFurnaceInputs()
+        val base = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = baseInputs,
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        // Increase Mn Ore & Fe-Mn Ore share + increase Sinter CaO -> Mn & B2 must rise
+        val highMnHighCaoMaterials = baseInputs.materials
+            .rebalancedBlend(mnOre = 10f)
+            .rebalancedBlend(feMnOre = 12f)
+            .copy(
+                sinter = baseInputs.materials.sinter.withField(cao = 18.0f),
+                coke = baseInputs.materials.coke
+                    .withProximate(ash = 14.0f, sulfur = 1.25f)
+                    .withAshOxide(ashSiO2 = 55.0f, ashAl2O3 = 32.0f),
+                inputGas = baseInputs.materials.inputGas.withField(ch4Aux = 3.0f)
+            )
+
+        val highMnModified = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = baseInputs.copy(materials = highMnHighCaoMaterials),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        // Higher Mn ore & Fe-Mn ore increases hot metal Mn and slag MnO
+        assertTrue(highMnModified.hotMetalComp.mnPct > base.hotMetalComp.mnPct)
+        assertTrue(highMnModified.slagComp.mnoPct > base.slagComp.mnoPct)
+        // Higher coke sulfur increases hot metal sulfur
+        assertTrue(highMnModified.hotMetalComp.sPct > base.hotMetalComp.sPct)
+        // Higher CH4 enriches H2 in raceway & top gas
+        assertTrue(highMnModified.racewayGasComp.h2Pct > base.racewayGasComp.h2Pct)
+        assertTrue(highMnModified.topGasComp.h2Pct > base.topGasComp.h2Pct)
+
+        // Increasing coke ash SiO2 (with CaO unchanged) lowers calculated slag basicity B2
+        val acidicCokeMaterials = baseInputs.materials.copy(
+            coke = baseInputs.materials.coke
+                .withProximate(ash = 18.0f)
+                .withAshOxide(ashSiO2 = 68.0f, ashCaO = 1.0f)
+        )
+        val acidicSnap = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = baseInputs.copy(materials = acidicCokeMaterials),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+        assertTrue(
+            "acidic B2=${acidicSnap.slagComp.basicityB2} (CaO=${acidicSnap.slagComp.caoPct}, SiO2=${acidicSnap.slagComp.sio2Pct}, Si=${acidicSnap.hotMetalComp.siPct}, T=${acidicSnap.hotMetalTempC}) vs base B2=${base.slagComp.basicityB2} (CaO=${base.slagComp.caoPct}, SiO2=${base.slagComp.sio2Pct})",
+            acidicSnap.slagComp.basicityB2 < base.slagComp.basicityB2
+        )
+
+        // Direct Fe input & Other remainder invariants
+        val ore = baseInputs.materials.ironOre.withField(fe = 64.0f)
+        assertEquals(64.0f, ore.fePct, 0.01f)
+        assertTrue(ore.otherPct > 20f)
+        assertEquals(5.3f, baseInputs.materials.coke.otherAshPct, 0.1f)
+    }
+
+    @Test
+    fun `furnace working volume is 2000 m3 and 26 tuyeres plus diameter affect jet velocity and deltaP`() {
+        val vol = BlastFurnacePhysicsEngine.workingVolumeM3()
+        assertEquals(2000f, vol, 15f)
+
+        val base = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+        assertEquals(26, base.activeTuyereCount)
+        assertEquals(0f, base.tuyereAsymmetryIndex, 0.01f)
+
+        // Smaller tuyere diameter raises jet velocity & deepens raceway penetration
+        val narrowTuyere = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(tuyereDiameterMm = 95f),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+        assertTrue(narrowTuyere.racewayGasVelocityMs > base.racewayGasVelocityMs)
+        assertTrue(narrowTuyere.totalTuyereAreaM2 < base.totalTuyereAreaM2)
+        assertTrue(narrowTuyere.racewayPenetrationM > base.racewayPenetrationM)
+
+        // Plugging one side (8 contiguous tuyeres) introduces asymmetry, lowers etaCO, and raises deltaP
+        val asymmetricStates = List(26) { idx -> idx !in 0..7 }
+        val asymSnap = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(tuyereStates = asymmetricStates),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+        assertEquals(18, asymSnap.activeTuyereCount)
+        assertTrue(asymSnap.tuyereAsymmetryIndex > 0.30f)
+        assertTrue(asymSnap.gasUtilizationEtaCo < base.gasUtilizationEtaCo)
+        assertTrue(asymSnap.totalPressureDropKPa > base.totalPressureDropKPa)
+    }
+
+    @Test
+    fun `particle diameter and densities drive burden cohesive zone and deadman voidages`() {
+        val baseInputs = BlastFurnaceInputs()
+        val base = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = baseInputs,
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        // Finer ore & smaller, denser coke -> lower voidages in Burden, CZ, and Deadman -> higher deltaP
+        val denseFineMaterials = baseInputs.materials.copy(
+            ironOre = baseInputs.materials.ironOre.withPhysical(
+                avgDiameterMm = 8.0f,
+                bulkDensityKgM3 = 2750f
+            ),
+            sinter = baseInputs.materials.sinter.withPhysical(
+                avgDiameterMm = 9.5f,
+                bulkDensityKgM3 = 2400f
+            ),
+            coke = baseInputs.materials.coke.withPhysical(
+                avgDiameterMm = 28.0f,
+                bulkDensityKgM3 = 680f
+            )
+        )
+        val denseFineSnap = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = baseInputs.copy(materials = denseFineMaterials),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        assertTrue(denseFineSnap.burdenVoidage < base.burdenVoidage)
+        assertTrue(denseFineSnap.cohesiveZoneVoidage < base.cohesiveZoneVoidage)
+        assertTrue(denseFineSnap.deadmanVoidage < base.deadmanVoidage)
+        assertTrue(denseFineSnap.totalPressureDropKPa > base.totalPressureDropKPa)
+    }
+
+    @Test
+    fun `separate ferrous and coke sizing drives alternating stack vs coke-only lower zone and Brinkman flow`() {
+        val baseInputs = BlastFurnaceInputs()
+        val base = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = baseInputs,
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        assertTrue(base.brinkmanWallBoundaryLayerM > 0.05f)
+        assertTrue(base.brinkmanDarcyNumberE6 > 0f)
+        assertEquals(
+            base.upperStackDeltaPKPa + base.lowerZoneDeltaPKPa,
+            base.totalPressureDropKPa,
+            0.2f
+        )
+
+        // 1. Reduce ONLY Ferrous average diameter: upper/middle alternating stack drops K_stack & raises ΔP_upper,
+        //    while molten lower zone (coke-only solid) keeps CZ/deadman voidages & K_coke invariant.
+        val fineFerrousOnly = baseInputs.materials.withFerrousAverageDiameter(9.0f)
+        val fineFerrousSnap = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = baseInputs.copy(materials = fineFerrousOnly),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        assertTrue(fineFerrousSnap.ferrousAvgDiameterMm < base.ferrousAvgDiameterMm)
+        assertEquals(base.cokeAvgDiameterMm, fineFerrousSnap.cokeAvgDiameterMm, 0.01f)
+        assertTrue(fineFerrousSnap.stackFerrousPermeabilityE6 < base.stackFerrousPermeabilityE6)
+        assertTrue(fineFerrousSnap.stackSeriesPermeabilityE6 < base.stackSeriesPermeabilityE6)
+        assertTrue(fineFerrousSnap.upperStackDeltaPKPa > base.upperStackDeltaPKPa)
+        assertEquals(base.cohesiveZoneVoidage, fineFerrousSnap.cohesiveZoneVoidage, 0.001f)
+        assertEquals(base.deadmanVoidage, fineFerrousSnap.deadmanVoidage, 0.001f)
+        assertEquals(base.cohesiveZoneCokePermeabilityE6, fineFerrousSnap.cohesiveZoneCokePermeabilityE6, 0.001f)
+        assertEquals(base.lowerZoneCokePermeabilityE6, fineFerrousSnap.lowerZoneCokePermeabilityE6, 0.001f)
+
+        // 2. Reduce ONLY Coke average diameter: affects BOTH stack coke layers AND lower-zone coke-only solid!
+        val fineCokeOnly = baseInputs.materials.copy(
+            coke = baseInputs.materials.coke.withPhysical(avgDiameterMm = 28.0f)
+        )
+        val fineCokeSnap = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = baseInputs.copy(materials = fineCokeOnly),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        assertTrue(fineCokeSnap.stackCokePermeabilityE6 < base.stackCokePermeabilityE6)
+        assertTrue(fineCokeSnap.stackSeriesPermeabilityE6 < base.stackSeriesPermeabilityE6)
+        assertTrue(fineCokeSnap.cohesiveZoneCokePermeabilityE6 < base.cohesiveZoneCokePermeabilityE6)
+        assertTrue(fineCokeSnap.lowerZoneCokePermeabilityE6 < base.lowerZoneCokePermeabilityE6)
+        assertTrue(fineCokeSnap.lowerZoneDeltaPKPa > base.lowerZoneDeltaPKPa)
+    }
+}
+
+
