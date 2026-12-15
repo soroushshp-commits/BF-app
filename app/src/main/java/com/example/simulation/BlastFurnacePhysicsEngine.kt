@@ -79,12 +79,17 @@ object BlastFurnacePhysicsEngine {
         val wMnOre = mats.mnOreSharePct / blendSum
         val wFeMnOre = mats.feMnOreSharePct / blendSum
 
+        fun normFerrous(comp: FerrousMaterialComposition, get: (FerrousMaterialComposition) -> Float): Float {
+            val scale = if (comp.enteredSumPct > 100f) 100f / comp.enteredSumPct else 1f
+            return get(comp) * scale
+        }
+
         fun blend(get: (FerrousMaterialComposition) -> Float): Float =
-            wOre * get(mats.ironOre) +
-                wSinter * get(mats.sinter) +
-                wPellet * get(mats.pellet) +
-                wMnOre * get(mats.mnOre) +
-                wFeMnOre * get(mats.feMnOre)
+            wOre * normFerrous(mats.ironOre, get) +
+                wSinter * normFerrous(mats.sinter, get) +
+                wPellet * normFerrous(mats.pellet, get) +
+                wMnOre * normFerrous(mats.mnOre, get) +
+                wFeMnOre * normFerrous(mats.feMnOre, get)
 
         val blendedFePct = blend { it.fePct }.coerceIn(5f, 75f)
         val blendedFe2O3 = blend { it.derivedFe2O3Pct }
@@ -189,28 +194,36 @@ object BlastFurnacePhysicsEngine {
             (0.35f * closedFraction + 0.65f * (resultantMag / activeTuyeres.toFloat())).coerceIn(0f, 1f)
         }
 
-        // 3. Input Gas & Tuyere Stoichiometry
-        val o2Frac = (inGas.o2Pct / 100f).coerceIn(0.12f, 0.70f)
-        val h2oFrac = (inGas.h2oPct / 100f).coerceIn(0.0f, 0.18f)
-        val ch4Frac = (inGas.ch4AuxPct / 100f).coerceIn(0.0f, 0.18f)
-        val co2InFrac = (inGas.co2AuxPct / 100f).coerceIn(0.0f, 0.18f)
-        val n2BlastFrac = (inGas.n2Pct / 100f).coerceIn(0.10f, 0.90f)
+        // 3. Input Gas & Tuyere Stoichiometry (normalized safely if user entered >100%)
+        val gasNorm = if (inGas.totalGasPct > 100f) 100f / inGas.totalGasPct else 1f
+        val effO2Pct = inGas.o2Pct * gasNorm
+        val effN2Pct = inGas.n2Pct * gasNorm
+        val effH2oPct = inGas.h2oPct * gasNorm
+        val effCh4Pct = inGas.ch4AuxPct * gasNorm
+        val effCo2Pct = inGas.co2AuxPct * gasNorm
+
+        val o2Frac = (effO2Pct / 100f).coerceIn(0.12f, 0.70f)
+        val h2oFrac = (effH2oPct / 100f).coerceIn(0.0f, 0.18f)
+        val ch4Frac = (effCh4Pct / 100f).coerceIn(0.0f, 0.18f)
+        val co2InFrac = (effCo2Pct / 100f).coerceIn(0.0f, 0.18f)
+        val n2BlastFrac = (effN2Pct / 100f).coerceIn(0.10f, 0.90f)
 
         val effectiveBlastFlowNm3Min = if (activeTuyeres == 0) 0f else inputs.blastRateNm3Min
         val dryO2RateNm3Min = effectiveBlastFlowNm3Min * o2Frac
         val moistureO2EqNm3Min = effectiveBlastFlowNm3Min * (h2oFrac * 0.5f + co2InFrac * 0.5f)
 
         // 4. Raceway Adiabatic Flame Temperature (RAFT) driven by Input Gas, PCI & Blast Temp
-        val o2EnrichAboveAir = (inGas.o2Pct - 21.0f)
-        val moistureEqGrams = inGas.h2oPct * 8.04f // 1% H2O vol ≈ 8.04 g/Nm3
-        val pciCoolingFactor = 1.05f + (mats.pci.volatileMatterPct - 18.5f) * 0.025f
+        val o2EnrichAboveAir = (effO2Pct - 21.0f)
+        val moistureEqGrams = effH2oPct * 8.04f // 1% H2O vol ≈ 8.04 g/Nm3
+        val pciVmNorm = mats.pci.volatileMatterPct * (if (mats.pci.totalProximatePct > 100f) 100f / mats.pci.totalProximatePct else 1f)
+        val pciCoolingFactor = 1.05f + (pciVmNorm - 18.5f) * 0.025f
         val targetRaft = (
             1985f +
                 0.80f * (inputs.blastTempC - 1100f) +
                 44.0f * o2EnrichAboveAir -
                 5.5f * (moistureEqGrams - 10f) -
-                inGas.ch4AuxPct * 42.0f -
-                inGas.co2AuxPct * 28.0f -
+                effCh4Pct * 42.0f -
+                effCo2Pct * 28.0f -
                 pciCoolingFactor * (inputs.pciRateKgPerTHM - 120f) -
                 tuyereAsymmetryIndex * 55f
             ).coerceIn(1200f, 2900f)
@@ -371,30 +384,35 @@ object BlastFurnacePhysicsEngine {
             ) * (slitOpenFraction / 0.34f).coerceIn(0.55f, 1.65f)
 
         // 9. Slag Volume & Composition (% wt) + Calculated Basicity B2 from Input Material Gangue & 100%-Basis Coke/PCI Ash
-        val cokeAshKg = inputs.cokeRateKgPerTHM * (mats.coke.ashPct / 100f)
-        val pciAshKg = inputs.pciRateKgPerTHM * (mats.pci.ashPct / 100f)
-        val ashFeKg = cokeAshKg * (mats.coke.ashFe2O3Pct / 100f) * 0.6994f +
-            pciAshKg * (mats.pci.ashFe2O3Pct / 100f) * 0.6994f
+        val cokeProxNorm = if (mats.coke.totalProximatePct > 100f) 100f / mats.coke.totalProximatePct else 1f
+        val cokeAshNorm = if (mats.coke.totalAshPct > 100f) 100f / mats.coke.totalAshPct else 1f
+        val pciProxNorm = if (mats.pci.totalProximatePct > 100f) 100f / mats.pci.totalProximatePct else 1f
+        val pciAshNorm = if (mats.pci.totalAshPct > 100f) 100f / mats.pci.totalAshPct else 1f
+
+        val cokeAshKg = inputs.cokeRateKgPerTHM * ((mats.coke.ashPct * cokeProxNorm) / 100f)
+        val pciAshKg = inputs.pciRateKgPerTHM * ((mats.pci.ashPct * pciProxNorm) / 100f)
+        val ashFeKg = cokeAshKg * ((mats.coke.ashFe2O3Pct * cokeAshNorm) / 100f) * 0.6994f +
+            pciAshKg * ((mats.pci.ashFe2O3Pct * pciAshNorm) / 100f) * 0.6994f
 
         val ferrousBurdenKgPerTHM = ((942f - ashFeKg).coerceAtLeast(450f) / (blendedFePct / 100f))
             .coerceIn(1200f, 5500f)
 
         val inputSiO2Kg = ferrousBurdenKgPerTHM * (blendedSiO2 / 100f) +
-            cokeAshKg * (mats.coke.ashSiO2Pct / 100f) +
-            pciAshKg * (mats.pci.ashSiO2Pct / 100f)
+            cokeAshKg * ((mats.coke.ashSiO2Pct * cokeAshNorm) / 100f) +
+            pciAshKg * ((mats.pci.ashSiO2Pct * pciAshNorm) / 100f)
         val inputAl2O3Kg = ferrousBurdenKgPerTHM * (blendedAl2O3 / 100f) +
-            cokeAshKg * (mats.coke.ashAl2O3Pct / 100f) +
-            pciAshKg * (mats.pci.ashAl2O3Pct / 100f)
+            cokeAshKg * ((mats.coke.ashAl2O3Pct * cokeAshNorm) / 100f) +
+            pciAshKg * ((mats.pci.ashAl2O3Pct * pciAshNorm) / 100f)
         val inputCaOKg = ferrousBurdenKgPerTHM * (blendedCaO / 100f) +
-            cokeAshKg * (mats.coke.ashCaOPct / 100f) +
-            pciAshKg * (mats.pci.ashCaOPct / 100f)
+            cokeAshKg * ((mats.coke.ashCaOPct * cokeAshNorm) / 100f) +
+            pciAshKg * ((mats.pci.ashCaOPct * pciAshNorm) / 100f)
         val inputMgOKg = ferrousBurdenKgPerTHM * (blendedMgO / 100f) +
-            cokeAshKg * (mats.coke.ashMgOPct / 100f) +
-            pciAshKg * (mats.pci.ashMgOPct / 100f)
+            cokeAshKg * ((mats.coke.ashMgOPct * cokeAshNorm) / 100f) +
+            pciAshKg * ((mats.pci.ashMgOPct * pciAshNorm) / 100f)
         val inputMnOKg = ferrousBurdenKgPerTHM * (blendedMnO / 100f)
         val inputP2O5Kg = ferrousBurdenKgPerTHM * (blendedP2O5 / 100f)
-        val totalSulfurKg = inputs.cokeRateKgPerTHM * (mats.coke.sulfurPct / 100f) +
-            inputs.pciRateKgPerTHM * (mats.pci.sulfurPct / 100f) +
+        val totalSulfurKg = inputs.cokeRateKgPerTHM * ((mats.coke.sulfurPct * cokeProxNorm) / 100f) +
+            inputs.pciRateKgPerTHM * ((mats.pci.sulfurPct * pciProxNorm) / 100f) +
             ferrousBurdenKgPerTHM * 0.00025f
 
         val rawInputBasicity = (inputCaOKg / (inputSiO2Kg - 10f).coerceAtLeast(15f)).coerceIn(0.25f, 3.0f)
@@ -490,24 +508,24 @@ object BlastFurnacePhysicsEngine {
             moistureLoiPct = blendedMoistureLoi * oreScale
         )
 
-        val rawCokeAshAndOther = mats.coke.ashPct + mats.coke.otherCokePct
+        val rawCokeAshAndOther = (mats.coke.ashPct + mats.coke.otherCokePct) * cokeProxNorm
         val cokeComp = CokeComposition(
-            fixedCarbonPct = mats.coke.fixedCarbonPct,
+            fixedCarbonPct = mats.coke.fixedCarbonPct * cokeProxNorm,
             ashSio2Al2o3Pct = rawCokeAshAndOther,
-            volatileMatterPct = mats.coke.volatileMatterPct,
-            moisturePct = mats.coke.moisturePct,
-            sulfurPct = mats.coke.sulfurPct
+            volatileMatterPct = mats.coke.volatileMatterPct * cokeProxNorm,
+            moisturePct = mats.coke.moisturePct * cokeProxNorm,
+            sulfurPct = mats.coke.sulfurPct * cokeProxNorm
         )
 
         // 11. Raceway & Top Gas Compositions (% vol) from Input Gas + PCI Volatiles + Coke Moisture
         val racewayH2 = (
-            inGas.h2oPct * 0.85f +
-                inGas.ch4AuxPct * 1.85f +
-                inputs.pciRateKgPerTHM * (mats.pci.volatileMatterPct / 18.5f) * 0.022f +
-                mats.coke.volatileMatterPct * 0.35f
+            effH2oPct * 0.85f +
+                effCh4Pct * 1.85f +
+                inputs.pciRateKgPerTHM * (pciVmNorm / 18.5f) * 0.022f +
+                (mats.coke.volatileMatterPct * cokeProxNorm) * 0.35f
             ).coerceIn(1.5f, 16.5f)
-        val racewayCo2 = (0.20f + inGas.co2AuxPct * 0.18f).coerceIn(0.15f, 2.5f)
-        val racewayH2o = (0.35f + inGas.h2oPct * 0.12f).coerceIn(0.25f, 2.5f)
+        val racewayCo2 = (0.20f + effCo2Pct * 0.18f).coerceIn(0.15f, 2.5f)
+        val racewayH2o = (0.35f + effH2oPct * 0.12f).coerceIn(0.25f, 2.5f)
         val coPotential = 2f * o2Frac + ch4Frac + co2InFrac * 2f + h2oFrac
         val racewayN2 = ((100f - racewayH2 - racewayCo2 - racewayH2o) *
             (n2BlastFrac / (n2BlastFrac + coPotential).coerceAtLeast(0.2f)))
@@ -523,12 +541,12 @@ object BlastFurnacePhysicsEngine {
         )
 
         // Top gas after indirect reduction (CO -> CO2, H2 -> H2O) & burden moisture evaporation
-        val totalCoPlusCo2 = (racewayCo * 1.12f + inGas.co2AuxPct * 0.45f).coerceIn(34f, 58f)
+        val totalCoPlusCo2 = (racewayCo * 1.12f + effCo2Pct * 0.45f).coerceIn(34f, 58f)
         val topCo2 = totalCoPlusCo2 * (etaCo / 100f)
         val topCo = totalCoPlusCo2 - topCo2
         val h2Util = 0.36f
         val topH2 = (racewayH2 * (1f - h2Util) + 0.6f).coerceIn(1.2f, 12.0f)
-        val topH2o = (racewayH2 * h2Util + 0.7f + blendedMoistureLoi * 0.45f + mats.coke.moisturePct * 0.20f)
+        val topH2o = (racewayH2 * h2Util + 0.7f + blendedMoistureLoi * 0.45f + (mats.coke.moisturePct * cokeProxNorm) * 0.20f)
             .coerceIn(1.0f, 8.5f)
         val topN2 = (100f - topCo - topCo2 - topH2 - topH2o).coerceIn(25f, 65f)
 

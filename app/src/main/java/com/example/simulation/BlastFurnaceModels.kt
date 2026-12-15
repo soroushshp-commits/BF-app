@@ -115,16 +115,24 @@ data class FerrousMaterialComposition(
     val particleDensityKgM3: Float = 3800f,
     val bulkDensityKgM3: Float = 2000f
 ) {
+    val enteredSumPct: Float
+        get() = fePct + sio2Pct + al2o3Pct + caoPct + mgoPct + mnoPct + p2o5Pct + moistureLoiPct
+
     /** Remaining % (Bound oxygen in Fe/Mn oxides & unmeasured trace elements) */
     val otherPct: Float
         get() = (100f - enteredSumPct).coerceAtLeast(0f)
 
+    val hasItemOver100Pct: Boolean
+        get() = fePct > 100.001f || feoPct > 100.001f || sio2Pct > 100.001f ||
+            al2o3Pct > 100.001f || caoPct > 100.001f || mgoPct > 100.001f ||
+            mnoPct > 100.001f || p2o5Pct > 100.001f || moistureLoiPct > 100.001f
+
+    val isOver100Pct: Boolean
+        get() = enteredSumPct > 100.05f || hasItemOver100Pct
+
     /** Packed bed void fraction ε = 1 - (ρ_bulk / ρ_particle) */
     val materialVoidage: Float
         get() = (1f - (bulkDensityKgM3 / particleDensityKgM3.coerceAtLeast(1f))).coerceIn(0.12f, 0.72f)
-
-    private val enteredSumPct: Float
-        get() = fePct + sio2Pct + al2o3Pct + caoPct + mgoPct + mnoPct + p2o5Pct + moistureLoiPct
 
     val derivedFe2O3Pct: Float
         get() {
@@ -149,6 +157,7 @@ data class FerrousMaterialComposition(
         )
     }
 
+    /** Unlinked update: changes only the specified field(s) without modifying any other parameter. */
     fun withField(
         fe: Float? = null,
         feo: Float? = null,
@@ -160,88 +169,18 @@ data class FerrousMaterialComposition(
         p2o5: Float? = null,
         moistureLoi: Float? = null
     ): FerrousMaterialComposition {
-        val nextFe = (fe ?: fePct).coerceIn(0f, 80f)
-        val nextFeo = (feo ?: feoPct).coerceIn(0f, 45f)
-        val nextSio2 = (sio2 ?: sio2Pct).coerceIn(0f, 60f)
-        val nextAl2o3 = (al2o3 ?: al2o3Pct).coerceIn(0f, 35f)
-        val nextCao = (cao ?: caoPct).coerceIn(0f, 45f)
-        val nextMgo = (mgo ?: mgoPct).coerceIn(0f, 25f)
-        val nextMno = (mno ?: mnoPct).coerceIn(0f, 75f)
-        val nextP2o5 = (p2o5 ?: p2o5Pct).coerceIn(0f, 6f)
-        val nextMoi = (moistureLoi ?: moistureLoiPct).coerceIn(0f, 25f)
-
-        val total = nextFe + nextSio2 + nextAl2o3 + nextCao + nextMgo + nextMno + nextP2o5 + nextMoi
-        if (total <= 100f) {
-            return copy(
-                fePct = nextFe,
-                feoPct = nextFeo,
-                sio2Pct = nextSio2,
-                al2o3Pct = nextAl2o3,
-                caoPct = nextCao,
-                mgoPct = nextMgo,
-                mnoPct = nextMno,
-                p2o5Pct = nextP2o5,
-                moistureLoiPct = nextMoi
-            )
-        }
-
-        val balanced = balanceFields(
-            values = floatArrayOf(nextFe, nextSio2, nextAl2o3, nextCao, nextMgo, nextMno, nextP2o5, nextMoi),
-            isFixed = booleanArrayOf(
-                fe != null,
-                sio2 != null,
-                al2o3 != null,
-                cao != null,
-                mgo != null,
-                mno != null,
-                p2o5 != null,
-                moistureLoi != null
-            )
-        )
-
         return copy(
-            fePct = balanced[0],
-            feoPct = nextFeo,
-            sio2Pct = balanced[1],
-            al2o3Pct = balanced[2],
-            caoPct = balanced[3],
-            mgoPct = balanced[4],
-            mnoPct = balanced[5],
-            p2o5Pct = balanced[6],
-            moistureLoiPct = balanced[7]
+            fePct = (fe ?: fePct).coerceIn(0f, 500f),
+            feoPct = (feo ?: feoPct).coerceIn(0f, 500f),
+            sio2Pct = (sio2 ?: sio2Pct).coerceIn(0f, 500f),
+            al2o3Pct = (al2o3 ?: al2o3Pct).coerceIn(0f, 500f),
+            caoPct = (cao ?: caoPct).coerceIn(0f, 500f),
+            mgoPct = (mgo ?: mgoPct).coerceIn(0f, 500f),
+            mnoPct = (mno ?: mnoPct).coerceIn(0f, 500f),
+            p2o5Pct = (p2o5 ?: p2o5Pct).coerceIn(0f, 500f),
+            moistureLoiPct = (moistureLoi ?: moistureLoiPct).coerceIn(0f, 500f)
         )
     }
-}
-
-private fun balanceFields(values: FloatArray, isFixed: BooleanArray): FloatArray {
-    val total = values.sum()
-    if (total <= 100f) return values
-
-    var fixedSum = 0f
-    var unfixedSum = 0f
-    for (i in values.indices) {
-        if (isFixed[i]) fixedSum += values[i] else unfixedSum += values[i]
-    }
-    val result = values.copyOf()
-    if (fixedSum >= 100f || unfixedSum <= 0.001f) {
-        val scaleAll = 100f / total.coerceAtLeast(0.001f)
-        if (fixedSum >= 100f) {
-            val fixedScale = 100f / fixedSum.coerceAtLeast(0.001f)
-            for (i in result.indices) {
-                result[i] = if (isFixed[i]) values[i] * fixedScale else 0f
-            }
-        } else {
-            for (i in result.indices) result[i] = values[i] * scaleAll
-        }
-        return result
-    }
-    val scaleUnfixed = ((100f - fixedSum).coerceAtLeast(0f)) / unfixedSum
-    for (i in result.indices) {
-        if (!isFixed[i]) {
-            result[i] = values[i] * scaleUnfixed
-        }
-    }
-    return result
 }
 
 data class CokeMaterialInput(
@@ -262,11 +201,34 @@ data class CokeMaterialInput(
     val particleDensityKgM3: Float = 1050f,
     val bulkDensityKgM3: Float = 510f
 ) {
+    val totalProximatePct: Float
+        get() = fixedCarbonPct + ashPct + volatileMatterPct + moisturePct + sulfurPct
+
     val otherCokePct: Float
-        get() = (100f - (fixedCarbonPct + ashPct + volatileMatterPct + moisturePct + sulfurPct)).coerceAtLeast(0f)
+        get() = (100f - totalProximatePct).coerceAtLeast(0f)
+
+    val hasProximateItemOver100Pct: Boolean
+        get() = fixedCarbonPct > 100.001f || ashPct > 100.001f || volatileMatterPct > 100.001f ||
+            moisturePct > 100.001f || sulfurPct > 100.001f
+
+    val isProximateOver100Pct: Boolean
+        get() = totalProximatePct > 100.05f || hasProximateItemOver100Pct
+
+    val totalAshPct: Float
+        get() = ashSiO2Pct + ashAl2O3Pct + ashCaOPct + ashMgOPct + ashFe2O3Pct
 
     val otherAshPct: Float
-        get() = (100f - (ashSiO2Pct + ashAl2O3Pct + ashCaOPct + ashMgOPct + ashFe2O3Pct)).coerceAtLeast(0f)
+        get() = (100f - totalAshPct).coerceAtLeast(0f)
+
+    val hasAshItemOver100Pct: Boolean
+        get() = ashSiO2Pct > 100.001f || ashAl2O3Pct > 100.001f || ashCaOPct > 100.001f ||
+            ashMgOPct > 100.001f || ashFe2O3Pct > 100.001f
+
+    val isAshOver100Pct: Boolean
+        get() = totalAshPct > 100.05f || hasAshItemOver100Pct
+
+    val isOver100Pct: Boolean
+        get() = isProximateOver100Pct || isAshOver100Pct
 
     /** Packed coke bed voidage ε = 1 - (ρ_bulk / ρ_particle) */
     val materialVoidage: Float
@@ -288,6 +250,7 @@ data class CokeMaterialInput(
         )
     }
 
+    /** Unlinked update: changes only the specified proximate field(s). */
     fun withProximate(
         fixedCarbon: Float? = null,
         ash: Float? = null,
@@ -295,31 +258,16 @@ data class CokeMaterialInput(
         moisture: Float? = null,
         sulfur: Float? = null
     ): CokeMaterialInput {
-        val balanced = balanceFields(
-            values = floatArrayOf(
-                (fixedCarbon ?: fixedCarbonPct).coerceIn(0f, 99f),
-                (ash ?: ashPct).coerceIn(0f, 45f),
-                (volatileMatter ?: volatileMatterPct).coerceIn(0f, 20f),
-                (moisture ?: moisturePct).coerceIn(0f, 20f),
-                (sulfur ?: sulfurPct).coerceIn(0f, 6f)
-            ),
-            isFixed = booleanArrayOf(
-                fixedCarbon != null,
-                ash != null,
-                volatileMatter != null,
-                moisture != null,
-                sulfur != null
-            )
-        )
         return copy(
-            fixedCarbonPct = balanced[0],
-            ashPct = balanced[1],
-            volatileMatterPct = balanced[2],
-            moisturePct = balanced[3],
-            sulfurPct = balanced[4]
+            fixedCarbonPct = (fixedCarbon ?: fixedCarbonPct).coerceIn(0f, 500f),
+            ashPct = (ash ?: ashPct).coerceIn(0f, 500f),
+            volatileMatterPct = (volatileMatter ?: volatileMatterPct).coerceIn(0f, 500f),
+            moisturePct = (moisture ?: moisturePct).coerceIn(0f, 500f),
+            sulfurPct = (sulfur ?: sulfurPct).coerceIn(0f, 500f)
         )
     }
 
+    /** Unlinked update: changes only the specified ash oxide field(s). */
     fun withAshOxide(
         ashSiO2: Float? = null,
         ashAl2O3: Float? = null,
@@ -327,28 +275,12 @@ data class CokeMaterialInput(
         ashMgO: Float? = null,
         ashFe2O3: Float? = null
     ): CokeMaterialInput {
-        val balanced = balanceFields(
-            values = floatArrayOf(
-                (ashSiO2 ?: ashSiO2Pct).coerceIn(0f, 90f),
-                (ashAl2O3 ?: ashAl2O3Pct).coerceIn(0f, 70f),
-                (ashCaO ?: ashCaOPct).coerceIn(0f, 50f),
-                (ashMgO ?: ashMgOPct).coerceIn(0f, 35f),
-                (ashFe2O3 ?: ashFe2O3Pct).coerceIn(0f, 45f)
-            ),
-            isFixed = booleanArrayOf(
-                ashSiO2 != null,
-                ashAl2O3 != null,
-                ashCaO != null,
-                ashMgO != null,
-                ashFe2O3 != null
-            )
-        )
         return copy(
-            ashSiO2Pct = balanced[0],
-            ashAl2O3Pct = balanced[1],
-            ashCaOPct = balanced[2],
-            ashMgOPct = balanced[3],
-            ashFe2O3Pct = balanced[4]
+            ashSiO2Pct = (ashSiO2 ?: ashSiO2Pct).coerceIn(0f, 500f),
+            ashAl2O3Pct = (ashAl2O3 ?: ashAl2O3Pct).coerceIn(0f, 500f),
+            ashCaOPct = (ashCaO ?: ashCaOPct).coerceIn(0f, 500f),
+            ashMgOPct = (ashMgO ?: ashMgOPct).coerceIn(0f, 500f),
+            ashFe2O3Pct = (ashFe2O3 ?: ashFe2O3Pct).coerceIn(0f, 500f)
         )
     }
 }
@@ -367,12 +299,36 @@ data class PciMaterialInput(
     val ashMgOPct: Float = 2.0f,
     val ashFe2O3Pct: Float = 6.5f
 ) {
+    val totalProximatePct: Float
+        get() = fixedCarbonPct + volatileMatterPct + ashPct + moisturePct + sulfurPct
+
     val otherPciPct: Float
-        get() = (100f - (fixedCarbonPct + volatileMatterPct + ashPct + moisturePct + sulfurPct)).coerceAtLeast(0f)
+        get() = (100f - totalProximatePct).coerceAtLeast(0f)
+
+    val hasProximateItemOver100Pct: Boolean
+        get() = fixedCarbonPct > 100.001f || volatileMatterPct > 100.001f || ashPct > 100.001f ||
+            moisturePct > 100.001f || sulfurPct > 100.001f
+
+    val isProximateOver100Pct: Boolean
+        get() = totalProximatePct > 100.05f || hasProximateItemOver100Pct
+
+    val totalAshPct: Float
+        get() = ashSiO2Pct + ashAl2O3Pct + ashCaOPct + ashMgOPct + ashFe2O3Pct
 
     val otherAshPct: Float
-        get() = (100f - (ashSiO2Pct + ashAl2O3Pct + ashCaOPct + ashMgOPct + ashFe2O3Pct)).coerceAtLeast(0f)
+        get() = (100f - totalAshPct).coerceAtLeast(0f)
 
+    val hasAshItemOver100Pct: Boolean
+        get() = ashSiO2Pct > 100.001f || ashAl2O3Pct > 100.001f || ashCaOPct > 100.001f ||
+            ashMgOPct > 100.001f || ashFe2O3Pct > 100.001f
+
+    val isAshOver100Pct: Boolean
+        get() = totalAshPct > 100.05f || hasAshItemOver100Pct
+
+    val isOver100Pct: Boolean
+        get() = isProximateOver100Pct || isAshOver100Pct
+
+    /** Unlinked update: changes only the specified PCI proximate field(s). */
     fun withProximate(
         fixedCarbon: Float? = null,
         volatileMatter: Float? = null,
@@ -380,31 +336,16 @@ data class PciMaterialInput(
         moisture: Float? = null,
         sulfur: Float? = null
     ): PciMaterialInput {
-        val balanced = balanceFields(
-            values = floatArrayOf(
-                (fixedCarbon ?: fixedCarbonPct).coerceIn(0f, 95f),
-                (volatileMatter ?: volatileMatterPct).coerceIn(0f, 55f),
-                (ash ?: ashPct).coerceIn(0f, 40f),
-                (moisture ?: moisturePct).coerceIn(0f, 20f),
-                (sulfur ?: sulfurPct).coerceIn(0f, 6f)
-            ),
-            isFixed = booleanArrayOf(
-                fixedCarbon != null,
-                volatileMatter != null,
-                ash != null,
-                moisture != null,
-                sulfur != null
-            )
-        )
         return copy(
-            fixedCarbonPct = balanced[0],
-            volatileMatterPct = balanced[1],
-            ashPct = balanced[2],
-            moisturePct = balanced[3],
-            sulfurPct = balanced[4]
+            fixedCarbonPct = (fixedCarbon ?: fixedCarbonPct).coerceIn(0f, 500f),
+            volatileMatterPct = (volatileMatter ?: volatileMatterPct).coerceIn(0f, 500f),
+            ashPct = (ash ?: ashPct).coerceIn(0f, 500f),
+            moisturePct = (moisture ?: moisturePct).coerceIn(0f, 500f),
+            sulfurPct = (sulfur ?: sulfurPct).coerceIn(0f, 500f)
         )
     }
 
+    /** Unlinked update: changes only the specified PCI ash oxide field(s). */
     fun withAshOxide(
         ashSiO2: Float? = null,
         ashAl2O3: Float? = null,
@@ -412,28 +353,12 @@ data class PciMaterialInput(
         ashMgO: Float? = null,
         ashFe2O3: Float? = null
     ): PciMaterialInput {
-        val balanced = balanceFields(
-            values = floatArrayOf(
-                (ashSiO2 ?: ashSiO2Pct).coerceIn(0f, 90f),
-                (ashAl2O3 ?: ashAl2O3Pct).coerceIn(0f, 70f),
-                (ashCaO ?: ashCaOPct).coerceIn(0f, 50f),
-                (ashMgO ?: ashMgOPct).coerceIn(0f, 35f),
-                (ashFe2O3 ?: ashFe2O3Pct).coerceIn(0f, 45f)
-            ),
-            isFixed = booleanArrayOf(
-                ashSiO2 != null,
-                ashAl2O3 != null,
-                ashCaO != null,
-                ashMgO != null,
-                ashFe2O3 != null
-            )
-        )
         return copy(
-            ashSiO2Pct = balanced[0],
-            ashAl2O3Pct = balanced[1],
-            ashCaOPct = balanced[2],
-            ashMgOPct = balanced[3],
-            ashFe2O3Pct = balanced[4]
+            ashSiO2Pct = (ashSiO2 ?: ashSiO2Pct).coerceIn(0f, 500f),
+            ashAl2O3Pct = (ashAl2O3 ?: ashAl2O3Pct).coerceIn(0f, 500f),
+            ashCaOPct = (ashCaO ?: ashCaOPct).coerceIn(0f, 500f),
+            ashMgOPct = (ashMgO ?: ashMgOPct).coerceIn(0f, 500f),
+            ashFe2O3Pct = (ashFe2O3 ?: ashFe2O3Pct).coerceIn(0f, 500f)
         )
     }
 }
@@ -445,10 +370,21 @@ data class InputGasComposition(
     val ch4AuxPct: Float = 0.50f,
     val co2AuxPct: Float = 0.25f
 ) {
+    val totalGasPct: Float
+        get() = o2Pct + n2Pct + h2oPct + ch4AuxPct + co2AuxPct
+
     /** Remainder gas species (e.g. Ar / trace inert gas) */
     val otherPct: Float
-        get() = (100f - (o2Pct + n2Pct + h2oPct + ch4AuxPct + co2AuxPct)).coerceAtLeast(0f)
+        get() = (100f - totalGasPct).coerceAtLeast(0f)
 
+    val hasItemOver100Pct: Boolean
+        get() = o2Pct > 100.001f || n2Pct > 100.001f || h2oPct > 100.001f ||
+            ch4AuxPct > 100.001f || co2AuxPct > 100.001f
+
+    val isOver100Pct: Boolean
+        get() = totalGasPct > 100.05f || hasItemOver100Pct
+
+    /** Unlinked update: changes only the specified gas species without modifying N2 or other gases. */
     fun withField(
         o2: Float? = null,
         n2: Float? = null,
@@ -456,44 +392,12 @@ data class InputGasComposition(
         ch4Aux: Float? = null,
         co2Aux: Float? = null
     ): InputGasComposition {
-        val nextO2 = (o2 ?: o2Pct).coerceIn(0f, 75f)
-        val nextN2 = (n2 ?: n2Pct).coerceIn(0f, 95f)
-        val nextH2o = (h2o ?: h2oPct).coerceIn(0f, 20f)
-        val nextCh4 = (ch4Aux ?: ch4AuxPct).coerceIn(0f, 20f)
-        val nextCo2 = (co2Aux ?: co2AuxPct).coerceIn(0f, 20f)
-        val total = nextO2 + nextN2 + nextH2o + nextCh4 + nextCo2
-        if (total <= 100f) {
-            return InputGasComposition(
-                o2Pct = nextO2,
-                n2Pct = nextN2,
-                h2oPct = nextH2o,
-                ch4AuxPct = nextCh4,
-                co2AuxPct = nextCo2
-            )
-        }
-        // When editing non-N2 species above 100%, absorb from N2 first before scaling others
-        if (n2 == null) {
-            val nonN2 = nextO2 + nextH2o + nextCh4 + nextCo2
-            if (nonN2 <= 100f) {
-                return InputGasComposition(
-                    o2Pct = nextO2,
-                    n2Pct = (100f - nonN2).coerceAtLeast(0f),
-                    h2oPct = nextH2o,
-                    ch4AuxPct = nextCh4,
-                    co2AuxPct = nextCo2
-                )
-            }
-        }
-        val balanced = balanceFields(
-            values = floatArrayOf(nextO2, nextN2, nextH2o, nextCh4, nextCo2),
-            isFixed = booleanArrayOf(o2 != null, n2 != null, h2o != null, ch4Aux != null, co2Aux != null)
-        )
         return InputGasComposition(
-            o2Pct = balanced[0],
-            n2Pct = balanced[1],
-            h2oPct = balanced[2],
-            ch4AuxPct = balanced[3],
-            co2AuxPct = balanced[4]
+            o2Pct = (o2 ?: o2Pct).coerceIn(0f, 500f),
+            n2Pct = (n2 ?: n2Pct).coerceIn(0f, 500f),
+            h2oPct = (h2o ?: h2oPct).coerceIn(0f, 500f),
+            ch4AuxPct = (ch4Aux ?: ch4AuxPct).coerceIn(0f, 500f),
+            co2AuxPct = (co2Aux ?: co2AuxPct).coerceIn(0f, 500f)
         )
     }
 }
@@ -578,53 +482,30 @@ data class MaterialInputs(
     val pci: PciMaterialInput = PciMaterialInput(),
     val inputGas: InputGasComposition = InputGasComposition()
 ) {
-    fun rebalancedBlend(
+    val totalBlendSharePct: Float
+        get() = oreSharePct + sinterSharePct + pelletSharePct + mnOreSharePct + feMnOreSharePct
+
+    val hasBlendItemOver100Pct: Boolean
+        get() = oreSharePct > 100.001f || sinterSharePct > 100.001f || pelletSharePct > 100.001f ||
+            mnOreSharePct > 100.001f || feMnOreSharePct > 100.001f
+
+    val isBlendOver100Pct: Boolean
+        get() = totalBlendSharePct > 100.05f || hasBlendItemOver100Pct
+
+    /** Unlinked blend share update: changes only the edited burden share without shifting others. */
+    fun withBlendShare(
         ore: Float? = null,
         sinter: Float? = null,
         pellet: Float? = null,
         mnOre: Float? = null,
         feMnOre: Float? = null
     ): MaterialInputs {
-        val values = floatArrayOf(
-            (ore ?: oreSharePct).coerceIn(0f, 100f),
-            (sinter ?: sinterSharePct).coerceIn(0f, 100f),
-            (pellet ?: pelletSharePct).coerceIn(0f, 100f),
-            (mnOre ?: mnOreSharePct).coerceIn(0f, 100f),
-            (feMnOre ?: feMnOreSharePct).coerceIn(0f, 100f)
-        )
-        val editedIdx = when {
-            ore != null -> 0
-            sinter != null -> 1
-            pellet != null -> 2
-            mnOre != null -> 3
-            feMnOre != null -> 4
-            else -> return this
-        }
-        val editedVal = values[editedIdx]
-        val remaining = (100f - editedVal).coerceAtLeast(0f)
-        val otherOldSum = values.indices
-            .filter { it != editedIdx }
-            .sumOf { values[it].toDouble() }
-            .toFloat()
-
-        if (otherOldSum <= 0.01f) {
-            val even = remaining / 4f
-            for (i in values.indices) {
-                values[i] = if (i == editedIdx) editedVal else even
-            }
-        } else {
-            for (i in values.indices) {
-                if (i != editedIdx) {
-                    values[i] = remaining * (values[i] / otherOldSum)
-                }
-            }
-        }
         return copy(
-            oreSharePct = values[0],
-            sinterSharePct = values[1],
-            pelletSharePct = values[2],
-            mnOreSharePct = values[3],
-            feMnOreSharePct = values[4]
+            oreSharePct = (ore ?: oreSharePct).coerceIn(0f, 500f),
+            sinterSharePct = (sinter ?: sinterSharePct).coerceIn(0f, 500f),
+            pelletSharePct = (pellet ?: pelletSharePct).coerceIn(0f, 500f),
+            mnOreSharePct = (mnOre ?: mnOreSharePct).coerceIn(0f, 500f),
+            feMnOreSharePct = (feMnOre ?: feMnOreSharePct).coerceIn(0f, 500f)
         )
     }
 
@@ -689,7 +570,7 @@ enum class FurnacePreset(
                 pelletSharePct = 28f,
                 mnOreSharePct = 1f,
                 feMnOreSharePct = 2f,
-                inputGas = InputGasComposition().withField(o2 = 27.8f, h2o = 1.25f, ch4Aux = 1.2f)
+                inputGas = InputGasComposition().withField(o2 = 27.8f, n2 = 68.7f, h2o = 1.25f, ch4Aux = 1.2f)
             )
         )
     ),
@@ -716,7 +597,7 @@ enum class FurnacePreset(
                 pelletSharePct = 14f,
                 mnOreSharePct = 2f,
                 feMnOreSharePct = 4f,
-                inputGas = InputGasComposition().withField(o2 = 23.0f, h2o = 2.0f, ch4Aux = 0.2f)
+                inputGas = InputGasComposition().withField(o2 = 23.0f, n2 = 73.75f, h2o = 2.0f, ch4Aux = 0.2f)
             )
         )
     ),
@@ -738,7 +619,7 @@ enum class FurnacePreset(
             batchWeightTons = 42f,
             tuyereDiameterMm = 125f,
             materials = MaterialInputs(
-                inputGas = InputGasComposition().withField(o2 = 21.8f, h2o = 3.98f, ch4Aux = 0.0f)
+                inputGas = InputGasComposition().withField(o2 = 21.8f, n2 = 73.17f, h2o = 3.98f, ch4Aux = 0.0f)
             )
         )
     )

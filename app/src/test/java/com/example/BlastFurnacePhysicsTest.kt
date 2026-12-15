@@ -109,8 +109,8 @@ class BlastFurnacePhysicsTest {
 
         // Increase Mn Ore & Fe-Mn Ore share + increase Sinter CaO -> Mn & B2 must rise
         val highMnHighCaoMaterials = baseInputs.materials
-            .rebalancedBlend(mnOre = 10f)
-            .rebalancedBlend(feMnOre = 12f)
+            .withBlendShare(mnOre = 10f)
+            .withBlendShare(feMnOre = 12f)
             .copy(
                 sinter = baseInputs.materials.sinter.withField(cao = 18.0f),
                 coke = baseInputs.materials.coke
@@ -291,6 +291,81 @@ class BlastFurnacePhysicsTest {
         assertTrue(fineCokeSnap.lowerZoneCokePermeabilityE6 < base.lowerZoneCokePermeabilityE6)
         assertTrue(fineCokeSnap.lowerZoneDeltaPKPa > base.lowerZoneDeltaPKPa)
     }
+
+    @Test
+    fun `unlinked sliders preserve all other fields and flag errors when item or total exceeds 100 percent`() {
+        val baseMats = MaterialInputs()
+
+        // Default presets & materials must not be in >100% error state
+        assertTrue(!baseMats.isBlendOver100Pct)
+        assertTrue(!baseMats.ironOre.isOver100Pct)
+        assertTrue(!baseMats.coke.isOver100Pct)
+        assertTrue(!baseMats.pci.isOver100Pct)
+        assertTrue(!baseMats.inputGas.isOver100Pct)
+
+        // 1. Ferrous blend share is unlinked & flags total > 100%
+        val customBlend = baseMats.withBlendShare(sinter = 80f)
+        assertEquals(80f, customBlend.sinterSharePct, 0.01f)
+        assertEquals(baseMats.oreSharePct, customBlend.oreSharePct, 0.01f)
+        assertEquals(baseMats.pelletSharePct, customBlend.pelletSharePct, 0.01f)
+        assertTrue(customBlend.isBlendOver100Pct)
+        assertTrue(!customBlend.hasBlendItemOver100Pct)
+
+        // 2. Single ferrous item > 100% preserves custom value, doesn't alter others, flags error
+        val oreOver100Item = baseMats.ironOre.withField(fe = 105f)
+        assertEquals(105f, oreOver100Item.fePct, 0.01f)
+        assertEquals(baseMats.ironOre.sio2Pct, oreOver100Item.sio2Pct, 0.01f)
+        assertTrue(oreOver100Item.hasItemOver100Pct)
+        assertTrue(oreOver100Item.isOver100Pct)
+
+        // 3. Coke proximate & ash are unlinked & flag > 100%
+        val cokeUnlinked = baseMats.coke
+            .withProximate(ash = 25f)
+            .withAshOxide(ashSiO2 = 70f)
+        assertEquals(baseMats.coke.fixedCarbonPct, cokeUnlinked.fixedCarbonPct, 0.01f)
+        assertEquals(baseMats.coke.ashAl2O3Pct, cokeUnlinked.ashAl2O3Pct, 0.01f)
+        assertTrue(cokeUnlinked.isProximateOver100Pct)
+        assertTrue(cokeUnlinked.isAshOver100Pct)
+
+        // 4. PCI proximate & ash are unlinked & flag > 100%
+        val pciUnlinked = baseMats.pci
+            .withProximate(fixedCarbon = 95f)
+            .withAshOxide(ashAl2O3 = 60f)
+        assertEquals(baseMats.pci.ashPct, pciUnlinked.ashPct, 0.01f)
+        assertEquals(baseMats.pci.ashSiO2Pct, pciUnlinked.ashSiO2Pct, 0.01f)
+        assertTrue(pciUnlinked.isProximateOver100Pct)
+        assertTrue(pciUnlinked.isAshOver100Pct)
+
+        // 5. Input gas is unlinked (O2 edit does not shrink N2) & flags > 100%
+        val gasUnlinked = baseMats.inputGas.withField(o2 = 45f)
+        assertEquals(45f, gasUnlinked.o2Pct, 0.01f)
+        assertEquals(baseMats.inputGas.n2Pct, gasUnlinked.n2Pct, 0.01f)
+        assertTrue(gasUnlinked.isOver100Pct)
+
+        // 6. Physics engine remains bounded & outputs sum to 100% even with >100% user inputs
+        val over100Snap = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(
+                materials = customBlend.copy(
+                    ironOre = oreOver100Item,
+                    coke = cokeUnlinked,
+                    pci = pciUnlinked,
+                    inputGas = gasUnlinked
+                )
+            ),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+        val topGasSum = over100Snap.topGasComp.run { coPct + co2Pct + h2Pct + n2Pct + h2oPct }
+        val slagSum = over100Snap.slagComp.run { caoPct + sio2Pct + al2o3Pct + mgoPct + feoPct + mnoPct + sulfurPct }
+        val hmSum = over100Snap.hotMetalComp.run { fePct + cPct + siPct + mnPct + pPct + sPct }
+        val cokeOutSum = over100Snap.cokeComp.run { fixedCarbonPct + ashSio2Al2o3Pct + volatileMatterPct + moisturePct + sulfurPct }
+        assertEquals(100f, topGasSum, 0.2f)
+        assertEquals(100f, slagSum, 0.2f)
+        assertEquals(100f, hmSum, 0.2f)
+        assertEquals(100f, cokeOutSum, 0.2f)
+    }
 }
+
 
 

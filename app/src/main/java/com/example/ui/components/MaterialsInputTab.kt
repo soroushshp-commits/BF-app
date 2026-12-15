@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -150,10 +151,30 @@ fun MaterialsInputTab(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         MaterialCategory.entries.forEach { cat ->
+                            val hasError = when (cat) {
+                                MaterialCategory.IRON_ORE -> mats.ironOre.isOver100Pct
+                                MaterialCategory.SINTER -> mats.sinter.isOver100Pct
+                                MaterialCategory.PELLET -> mats.pellet.isOver100Pct
+                                MaterialCategory.MN_ORE -> mats.mnOre.isOver100Pct
+                                MaterialCategory.FE_MN_ORE -> mats.feMnOre.isOver100Pct
+                                MaterialCategory.COKE -> mats.coke.isOver100Pct
+                                MaterialCategory.PCI -> mats.pci.isOver100Pct
+                                MaterialCategory.INPUT_GAS -> mats.inputGas.isOver100Pct
+                            }
                             FilterChip(
                                 selected = selectedMaterial == cat,
                                 onClick = { selectedMaterial = cat },
                                 modifier = Modifier.testTag("material_chip_${cat.name.lowercase()}"),
+                                leadingIcon = if (hasError) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.ErrorOutline,
+                                            contentDescription = "${cat.label} exceeds 100%",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
                                 label = {
                                     Text(
                                         text = cat.label,
@@ -161,8 +182,21 @@ fun MaterialsInputTab(
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    selectedContainerColor = if (hasError) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    },
+                                    selectedLabelColor = if (hasError) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    labelColor = if (hasError) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             )
                         }
@@ -398,14 +432,23 @@ private fun FerrousBlendCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Ferrous & Mn Burden Blend (100%)",
+                    text = "Ferrous & Mn Burden Blend (Unlinked)",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Fe ${String.format("%.1f", blendedFe)}% • MnO ${String.format("%.1f", blendedMno)}%",
+                    text = "Sum ${String.format("%.1f", mats.totalBlendSharePct)}% • Fe ${String.format("%.1f", blendedFe)}%",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = EmeraldOptimal
+                    color = if (mats.isBlendOver100Pct) MaterialTheme.colorScheme.error else EmeraldOptimal
+                )
+            }
+
+            if (mats.isBlendOver100Pct) {
+                Over100ErrorBanner(
+                    groupName = "Ferrous Blend Share",
+                    totalPct = mats.totalBlendSharePct,
+                    hasSingleItemOver100 = mats.hasBlendItemOver100Pct,
+                    testTag = "blend_over_100_error"
                 )
             }
 
@@ -427,7 +470,7 @@ private fun FerrousBlendCard(
                 decimals = 1,
                 accent = MoltenOrange,
                 testTag = "slider_blend_ore",
-                onValueChange = { v -> onUpdateBlend(mats.rebalancedBlend(ore = v)) }
+                onValueChange = { v -> onUpdateBlend(mats.withBlendShare(ore = v)) }
             )
             DualSliderNumberRow(
                 label = "Sinter Share",
@@ -437,7 +480,7 @@ private fun FerrousBlendCard(
                 decimals = 1,
                 accent = MoltenAmber,
                 testTag = "slider_blend_sinter",
-                onValueChange = { v -> onUpdateBlend(mats.rebalancedBlend(sinter = v)) }
+                onValueChange = { v -> onUpdateBlend(mats.withBlendShare(sinter = v)) }
             )
             DualSliderNumberRow(
                 label = "Pellet Share",
@@ -447,7 +490,7 @@ private fun FerrousBlendCard(
                 decimals = 1,
                 accent = VioletBurden,
                 testTag = "slider_blend_pellet",
-                onValueChange = { v -> onUpdateBlend(mats.rebalancedBlend(pellet = v)) }
+                onValueChange = { v -> onUpdateBlend(mats.withBlendShare(pellet = v)) }
             )
             DualSliderNumberRow(
                 label = "Mn Ore Share",
@@ -457,7 +500,7 @@ private fun FerrousBlendCard(
                 decimals = 1,
                 accent = EmeraldOptimal,
                 testTag = "slider_blend_mn_ore",
-                onValueChange = { v -> onUpdateBlend(mats.rebalancedBlend(mnOre = v)) }
+                onValueChange = { v -> onUpdateBlend(mats.withBlendShare(mnOre = v)) }
             )
             DualSliderNumberRow(
                 label = "Iron Ore with Mn Share",
@@ -467,7 +510,7 @@ private fun FerrousBlendCard(
                 decimals = 1,
                 accent = TelemetryCyan,
                 testTag = "slider_blend_fe_mn_ore",
-                onValueChange = { v -> onUpdateBlend(mats.rebalancedBlend(feMnOre = v)) }
+                onValueChange = { v -> onUpdateBlend(mats.withBlendShare(feMnOre = v)) }
             )
         }
     }
@@ -514,11 +557,20 @@ private fun FerrousCompositionEditorCard(
                 )
             )
 
+            if (comp.isOver100Pct) {
+                Over100ErrorBanner(
+                    groupName = "Material Assay",
+                    totalPct = comp.enteredSumPct,
+                    hasSingleItemOver100 = comp.hasItemOver100Pct,
+                    testTag = "${testPrefix}_over_100_error"
+                )
+            }
+
             DualSliderNumberRow(
                 label = "Total Iron (Fe)",
                 unit = "%",
                 value = comp.fePct,
-                valueRange = 0f..78f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = MoltenOrange,
                 testTag = "slider_${testPrefix}_fe",
@@ -528,7 +580,7 @@ private fun FerrousCompositionEditorCard(
                 label = "FeO (Wüstite Phase)",
                 unit = "%",
                 value = comp.feoPct,
-                valueRange = 0f..45f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = HearthCrimson,
                 testTag = "slider_${testPrefix}_feo",
@@ -538,7 +590,7 @@ private fun FerrousCompositionEditorCard(
                 label = "SiO₂ (Silica)",
                 unit = "%",
                 value = comp.sio2Pct,
-                valueRange = 0f..55f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = TelemetryCyan,
                 testTag = "slider_${testPrefix}_sio2",
@@ -548,7 +600,7 @@ private fun FerrousCompositionEditorCard(
                 label = "Al₂O₃ (Alumina)",
                 unit = "%",
                 value = comp.al2o3Pct,
-                valueRange = 0f..30f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = IndigoVapor,
                 testTag = "slider_${testPrefix}_al2o3",
@@ -558,7 +610,7 @@ private fun FerrousCompositionEditorCard(
                 label = "CaO (Lime)",
                 unit = "%",
                 value = comp.caoPct,
-                valueRange = 0f..40f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = MoltenAmber,
                 testTag = "slider_${testPrefix}_cao",
@@ -568,7 +620,7 @@ private fun FerrousCompositionEditorCard(
                 label = "MgO (Magnesia)",
                 unit = "%",
                 value = comp.mgoPct,
-                valueRange = 0f..20f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = EmeraldOptimal,
                 testTag = "slider_${testPrefix}_mgo",
@@ -578,7 +630,7 @@ private fun FerrousCompositionEditorCard(
                 label = "MnO (Manganese Oxide)",
                 unit = "%",
                 value = comp.mnoPct,
-                valueRange = 0f..70f,
+                valueRange = 0f..100f,
                 decimals = 2,
                 accent = VioletBurden,
                 testTag = "slider_${testPrefix}_mno",
@@ -588,7 +640,7 @@ private fun FerrousCompositionEditorCard(
                 label = "P₂O₅ (Phosphorus)",
                 unit = "%",
                 value = comp.p2o5Pct,
-                valueRange = 0f..3.5f,
+                valueRange = 0f..25f,
                 decimals = 2,
                 accent = HearthCrimson,
                 testTag = "slider_${testPrefix}_p2o5",
@@ -598,7 +650,7 @@ private fun FerrousCompositionEditorCard(
                 label = "Moisture / LOI",
                 unit = "%",
                 value = comp.moistureLoiPct,
-                valueRange = 0f..22f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = TelemetryCyan,
                 testTag = "slider_${testPrefix}_moi",
@@ -606,9 +658,18 @@ private fun FerrousCompositionEditorCard(
             )
 
             OtherRemainderBadge(
-                label = "Other (Bound O₂ in Oxides & Trace)",
-                valueText = "${String.format("%.1f", comp.otherPct)} %",
-                accent = accent
+                label = if (comp.enteredSumPct > 100.05f) {
+                    "Entered Sum (Over 100%!)"
+                } else {
+                    "Other (Bound O₂ in Oxides & Trace)"
+                },
+                valueText = if (comp.enteredSumPct > 100.05f) {
+                    "${String.format("%.1f", comp.enteredSumPct)} %"
+                } else {
+                    "${String.format("%.1f", comp.otherPct)} %"
+                },
+                accent = accent,
+                isError = comp.enteredSumPct > 100.05f
             )
 
             HorizontalDivider(
@@ -700,11 +761,20 @@ private fun CokeEditorCard(
                 )
             )
 
+            if (c.isProximateOver100Pct) {
+                Over100ErrorBanner(
+                    groupName = "Coke Proximate",
+                    totalPct = c.totalProximatePct,
+                    hasSingleItemOver100 = c.hasProximateItemOver100Pct,
+                    testTag = "coke_proximate_over_100_error"
+                )
+            }
+
             DualSliderNumberRow(
                 label = "Fixed Carbon (C)",
                 unit = "%",
                 value = c.fixedCarbonPct,
-                valueRange = 40f..96f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = MoltenAmber,
                 testTag = "slider_coke_fc",
@@ -714,7 +784,7 @@ private fun CokeEditorCard(
                 label = "Total Ash (% of Coke)",
                 unit = "%",
                 value = c.ashPct,
-                valueRange = 0f..40f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = TelemetryCyan,
                 testTag = "slider_coke_ash",
@@ -724,7 +794,7 @@ private fun CokeEditorCard(
                 label = "Volatile Matter",
                 unit = "%",
                 value = c.volatileMatterPct,
-                valueRange = 0f..18f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = VioletBurden,
                 testTag = "slider_coke_vm",
@@ -734,7 +804,7 @@ private fun CokeEditorCard(
                 label = "Moisture H₂O",
                 unit = "%",
                 value = c.moisturePct,
-                valueRange = 0f..18f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = TelemetryCyan,
                 testTag = "slider_coke_moi",
@@ -744,7 +814,7 @@ private fun CokeEditorCard(
                 label = "Sulfur (S)",
                 unit = "%",
                 value = c.sulfurPct,
-                valueRange = 0f..5f,
+                valueRange = 0f..25f,
                 decimals = 2,
                 accent = HearthCrimson,
                 testTag = "slider_coke_sulfur",
@@ -752,9 +822,18 @@ private fun CokeEditorCard(
             )
 
             OtherRemainderBadge(
-                label = "Other (Trace H / N / Balance)",
-                valueText = "${String.format("%.1f", c.otherCokePct)} %",
-                accent = EmeraldOptimal
+                label = if (c.totalProximatePct > 100.05f) {
+                    "Proximate Total (Over 100%!)"
+                } else {
+                    "Other (Trace H / N / Balance)"
+                },
+                valueText = if (c.totalProximatePct > 100.05f) {
+                    "${String.format("%.1f", c.totalProximatePct)} %"
+                } else {
+                    "${String.format("%.1f", c.otherCokePct)} %"
+                },
+                accent = EmeraldOptimal,
+                isError = c.totalProximatePct > 100.05f
             )
 
             HorizontalDivider(
@@ -768,10 +847,19 @@ private fun CokeEditorCard(
                 color = TelemetryCyan
             )
             Text(
-                text = "Assay normalized to 100% of ash (${String.format("%.1f", c.ashPct)}% of coke)",
+                text = "Assay of ash (${String.format("%.1f", c.ashPct)}% of coke) • Unlinked inputs",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (c.isAshOver100Pct) {
+                Over100ErrorBanner(
+                    groupName = "Coke Ash Oxides",
+                    totalPct = c.totalAshPct,
+                    hasSingleItemOver100 = c.hasAshItemOver100Pct,
+                    testTag = "coke_ash_over_100_error"
+                )
+            }
 
             StackedCompositionBar(
                 segments = listOf(
@@ -787,7 +875,7 @@ private fun CokeEditorCard(
                 label = "Ash SiO₂ (% of Ash)",
                 unit = "%",
                 value = c.ashSiO2Pct,
-                valueRange = 0f..85f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = TelemetryCyan,
                 testTag = "slider_coke_ash_sio2",
@@ -797,7 +885,7 @@ private fun CokeEditorCard(
                 label = "Ash Al₂O₃ (% of Ash)",
                 unit = "%",
                 value = c.ashAl2O3Pct,
-                valueRange = 0f..65f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = IndigoVapor,
                 testTag = "slider_coke_ash_al2o3",
@@ -807,7 +895,7 @@ private fun CokeEditorCard(
                 label = "Ash CaO (% of Ash)",
                 unit = "%",
                 value = c.ashCaOPct,
-                valueRange = 0f..45f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = MoltenAmber,
                 testTag = "slider_coke_ash_cao",
@@ -817,7 +905,7 @@ private fun CokeEditorCard(
                 label = "Ash MgO (% of Ash)",
                 unit = "%",
                 value = c.ashMgOPct,
-                valueRange = 0f..30f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = EmeraldOptimal,
                 testTag = "slider_coke_ash_mgo",
@@ -827,7 +915,7 @@ private fun CokeEditorCard(
                 label = "Ash Fe₂O₃ (% of Ash)",
                 unit = "%",
                 value = c.ashFe2O3Pct,
-                valueRange = 0f..40f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = MoltenOrange,
                 testTag = "slider_coke_ash_fe2o3",
@@ -835,9 +923,18 @@ private fun CokeEditorCard(
             )
 
             OtherRemainderBadge(
-                label = "Other Ash Oxides (TiO₂ / Alkalis / P₂O₅)",
-                valueText = "${String.format("%.1f", c.otherAshPct)} %",
-                accent = TelemetryCyan
+                label = if (c.totalAshPct > 100.05f) {
+                    "Ash Oxide Total (Over 100%!)"
+                } else {
+                    "Other Ash Oxides (TiO₂ / Alkalis / P₂O₅)"
+                },
+                valueText = if (c.totalAshPct > 100.05f) {
+                    "${String.format("%.1f", c.totalAshPct)} %"
+                } else {
+                    "${String.format("%.1f", c.otherAshPct)} %"
+                },
+                accent = TelemetryCyan,
+                isError = c.totalAshPct > 100.05f
             )
 
             HorizontalDivider(
@@ -929,11 +1026,20 @@ private fun PciEditorCard(
                 )
             )
 
+            if (p.isProximateOver100Pct) {
+                Over100ErrorBanner(
+                    groupName = "PCI Proximate",
+                    totalPct = p.totalProximatePct,
+                    hasSingleItemOver100 = p.hasProximateItemOver100Pct,
+                    testTag = "pci_proximate_over_100_error"
+                )
+            }
+
             DualSliderNumberRow(
                 label = "Fixed Carbon (C)",
                 unit = "%",
                 value = p.fixedCarbonPct,
-                valueRange = 25f..92f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = MoltenAmber,
                 testTag = "slider_pci_fc",
@@ -943,7 +1049,7 @@ private fun PciEditorCard(
                 label = "Volatile Matter (H₂/CH₄ eq.)",
                 unit = "%",
                 value = p.volatileMatterPct,
-                valueRange = 0f..50f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = VioletBurden,
                 testTag = "slider_pci_vm",
@@ -953,7 +1059,7 @@ private fun PciEditorCard(
                 label = "Total Ash (% of PCI)",
                 unit = "%",
                 value = p.ashPct,
-                valueRange = 0f..35f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = TelemetryCyan,
                 testTag = "slider_pci_ash",
@@ -963,7 +1069,7 @@ private fun PciEditorCard(
                 label = "Moisture H₂O",
                 unit = "%",
                 value = p.moisturePct,
-                valueRange = 0f..18f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = TelemetryCyan,
                 testTag = "slider_pci_moi",
@@ -973,7 +1079,7 @@ private fun PciEditorCard(
                 label = "Sulfur (S)",
                 unit = "%",
                 value = p.sulfurPct,
-                valueRange = 0f..5f,
+                valueRange = 0f..25f,
                 decimals = 2,
                 accent = HearthCrimson,
                 testTag = "slider_pci_sulfur",
@@ -981,9 +1087,18 @@ private fun PciEditorCard(
             )
 
             OtherRemainderBadge(
-                label = "Other (Organic H / N / O)",
-                valueText = "${String.format("%.1f", p.otherPciPct)} %",
-                accent = EmeraldOptimal
+                label = if (p.totalProximatePct > 100.05f) {
+                    "PCI Proximate Total (Over 100%!)"
+                } else {
+                    "Other (Organic H / N / O)"
+                },
+                valueText = if (p.totalProximatePct > 100.05f) {
+                    "${String.format("%.1f", p.totalProximatePct)} %"
+                } else {
+                    "${String.format("%.1f", p.otherPciPct)} %"
+                },
+                accent = EmeraldOptimal,
+                isError = p.totalProximatePct > 100.05f
             )
 
             HorizontalDivider(
@@ -997,11 +1112,20 @@ private fun PciEditorCard(
                 color = TelemetryCyan
             )
 
+            if (p.isAshOver100Pct) {
+                Over100ErrorBanner(
+                    groupName = "PCI Ash Oxides",
+                    totalPct = p.totalAshPct,
+                    hasSingleItemOver100 = p.hasAshItemOver100Pct,
+                    testTag = "pci_ash_over_100_error"
+                )
+            }
+
             DualSliderNumberRow(
                 label = "Ash SiO₂ (% of Ash)",
                 unit = "%",
                 value = p.ashSiO2Pct,
-                valueRange = 0f..85f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = TelemetryCyan,
                 testTag = "slider_pci_ash_sio2",
@@ -1011,7 +1135,7 @@ private fun PciEditorCard(
                 label = "Ash Al₂O₃ (% of Ash)",
                 unit = "%",
                 value = p.ashAl2O3Pct,
-                valueRange = 0f..65f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = IndigoVapor,
                 testTag = "slider_pci_ash_al2o3",
@@ -1021,7 +1145,7 @@ private fun PciEditorCard(
                 label = "Ash CaO (% of Ash)",
                 unit = "%",
                 value = p.ashCaOPct,
-                valueRange = 0f..45f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = MoltenAmber,
                 testTag = "slider_pci_ash_cao",
@@ -1031,7 +1155,7 @@ private fun PciEditorCard(
                 label = "Ash MgO (% of Ash)",
                 unit = "%",
                 value = p.ashMgOPct,
-                valueRange = 0f..30f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = EmeraldOptimal,
                 testTag = "slider_pci_ash_mgo",
@@ -1041,7 +1165,7 @@ private fun PciEditorCard(
                 label = "Ash Fe₂O₃ (% of Ash)",
                 unit = "%",
                 value = p.ashFe2O3Pct,
-                valueRange = 0f..40f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = MoltenOrange,
                 testTag = "slider_pci_ash_fe2o3",
@@ -1049,9 +1173,18 @@ private fun PciEditorCard(
             )
 
             OtherRemainderBadge(
-                label = "Other Ash Oxides",
-                valueText = "${String.format("%.1f", p.otherAshPct)} %",
-                accent = VioletBurden
+                label = if (p.totalAshPct > 100.05f) {
+                    "PCI Ash Total (Over 100%!)"
+                } else {
+                    "Other Ash Oxides"
+                },
+                valueText = if (p.totalAshPct > 100.05f) {
+                    "${String.format("%.1f", p.totalAshPct)} %"
+                } else {
+                    "${String.format("%.1f", p.otherAshPct)} %"
+                },
+                accent = VioletBurden,
+                isError = p.totalAshPct > 100.05f
             )
         }
     }
@@ -1085,6 +1218,15 @@ private fun InputGasEditorCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (g.isOver100Pct) {
+                Over100ErrorBanner(
+                    groupName = "Input Blast Gas",
+                    totalPct = g.totalGasPct,
+                    hasSingleItemOver100 = g.hasItemOver100Pct,
+                    testTag = "input_gas_over_100_error"
+                )
+            }
+
             StackedCompositionBar(
                 segments = listOf(
                     CompositionSegment("N₂ ${String.format("%.1f", g.n2Pct)}%", g.n2Pct, IndigoVapor),
@@ -1099,7 +1241,7 @@ private fun InputGasEditorCard(
                 label = "Oxygen (O₂)",
                 unit = "%",
                 value = g.o2Pct,
-                valueRange = 15f..70f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = MoltenOrange,
                 testTag = "slider_ingas_o2",
@@ -1109,7 +1251,7 @@ private fun InputGasEditorCard(
                 label = "Nitrogen (N₂)",
                 unit = "%",
                 value = g.n2Pct,
-                valueRange = 10f..90f,
+                valueRange = 0f..100f,
                 decimals = 1,
                 accent = IndigoVapor,
                 testTag = "slider_ingas_n2",
@@ -1119,7 +1261,7 @@ private fun InputGasEditorCard(
                 label = "Steam / Moisture (H₂O)",
                 unit = "%",
                 value = g.h2oPct,
-                valueRange = 0f..18f,
+                valueRange = 0f..100f,
                 decimals = 2,
                 accent = TelemetryCyan,
                 testTag = "slider_ingas_h2o",
@@ -1129,7 +1271,7 @@ private fun InputGasEditorCard(
                 label = "Natural Gas Aux (CH₄)",
                 unit = "%",
                 value = g.ch4AuxPct,
-                valueRange = 0f..18f,
+                valueRange = 0f..100f,
                 decimals = 2,
                 accent = EmeraldOptimal,
                 testTag = "slider_ingas_ch4",
@@ -1139,7 +1281,7 @@ private fun InputGasEditorCard(
                 label = "Top Gas / CO₂ Inject",
                 unit = "%",
                 value = g.co2AuxPct,
-                valueRange = 0f..18f,
+                valueRange = 0f..100f,
                 decimals = 2,
                 accent = MoltenAmber,
                 testTag = "slider_ingas_co2",
@@ -1147,21 +1289,86 @@ private fun InputGasEditorCard(
             )
 
             OtherRemainderBadge(
-                label = "Other (Argon / Inert Trace)",
-                valueText = "${String.format("%.1f", g.otherPct)} %",
-                accent = VioletBurden
+                label = if (g.totalGasPct > 100.05f) {
+                    "Input Gas Total (Over 100%!)"
+                } else {
+                    "Other (Argon / Inert Trace)"
+                },
+                valueText = if (g.totalGasPct > 100.05f) {
+                    "${String.format("%.1f", g.totalGasPct)} %"
+                } else {
+                    "${String.format("%.1f", g.otherPct)} %"
+                },
+                accent = VioletBurden,
+                isError = g.totalGasPct > 100.05f
             )
         }
     }
 }
 
 @Composable
-private fun OtherRemainderBadge(label: String, valueText: String, accent: Color) {
+private fun Over100ErrorBanner(
+    groupName: String,
+    totalPct: Float,
+    hasSingleItemOver100: Boolean,
+    testTag: String
+) {
+    val msg = when {
+        hasSingleItemOver100 && totalPct > 100.05f ->
+            "Error: Item exceeds 100% and $groupName total is ${String.format("%.1f", totalPct)}% (over 100% by +${String.format("%.1f", totalPct - 100f)}%)."
+        hasSingleItemOver100 ->
+            "Error: An input item in $groupName exceeds 100%."
+        else ->
+            "Error: $groupName total is ${String.format("%.1f", totalPct)}% — exceeds 100% by +${String.format("%.1f", totalPct - 100f)}%."
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ErrorOutline,
+                contentDescription = "Total exceeds 100 percent error",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun OtherRemainderBadge(
+    label: String,
+    valueText: String,
+    accent: Color,
+    isError: Boolean = false
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+            .background(
+                if (isError) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                }
+            )
             .padding(horizontal = 10.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1169,12 +1376,12 @@ private fun OtherRemainderBadge(label: String, valueText: String, accent: Color)
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface
+            color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
         )
         Text(
             text = valueText,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-            color = accent
+            color = if (isError) MaterialTheme.colorScheme.error else accent
         )
     }
 }

@@ -10,6 +10,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -45,7 +50,9 @@ fun DualSliderNumberRow(
     accent: Color,
     testTag: String,
     onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    allowOver100Input: Boolean = (unit == "%"),
+    externalError: String? = null
 ) {
     val focusManager = LocalFocusManager.current
     var isFocused by remember { mutableStateOf(false) }
@@ -57,17 +64,25 @@ fun DualSliderNumberRow(
         }
     }
 
+    val isSingleItemOver100 = allowOver100Input && value > 100.001f
+    val resolvedError = externalError ?: if (isSingleItemOver100) {
+        "Error: Cannot exceed 100% (${formatNumericValue(value, decimals)}%)"
+    } else null
+
     fun commitText() {
         val normalized = textValue.trim().replace(',', '.')
         val parsed = normalized.toFloatOrNull()
         if (parsed != null && !parsed.isNaN() && !parsed.isInfinite()) {
-            val clamped = parsed.coerceIn(valueRange.start, valueRange.endInclusive)
+            val upperLimit = if (allowOver100Input) 500f else valueRange.endInclusive
+            val clamped = parsed.coerceIn(valueRange.start, upperLimit)
             onValueChange(clamped)
             textValue = formatNumericValue(clamped, decimals)
         } else {
             textValue = formatNumericValue(value, decimals)
         }
     }
+
+    val activeAccent = if (resolvedError != null) MaterialTheme.colorScheme.error else accent
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -115,22 +130,28 @@ fun DualSliderNumberRow(
                     }
                     textValue = filtered
                     val parsed = filtered.toFloatOrNull()
-                    if (parsed != null && parsed in valueRange) {
+                    val upperLimit = if (allowOver100Input) 500f else valueRange.endInclusive
+                    if (parsed != null && parsed >= valueRange.start && parsed <= upperLimit) {
                         onValueChange(parsed)
                     }
                 },
                 singleLine = true,
+                isError = resolvedError != null,
                 textStyle = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.End,
-                    color = accent
+                    color = activeAccent
                 ),
                 suffix = if (unit.isNotBlank()) {
                     {
                         Text(
                             text = unit,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (resolvedError != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                 } else null,
@@ -146,8 +167,13 @@ fun DualSliderNumberRow(
                 ),
                 shape = RoundedCornerShape(10.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accent,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                    focusedBorderColor = activeAccent,
+                    unfocusedBorderColor = if (resolvedError != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    },
+                    errorBorderColor = MaterialTheme.colorScheme.error,
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
                 ),
@@ -176,11 +202,35 @@ fun DualSliderNumberRow(
                 .fillMaxWidth()
                 .testTag(testTag),
             colors = SliderDefaults.colors(
-                thumbColor = accent,
-                activeTrackColor = accent,
+                thumbColor = activeAccent,
+                activeTrackColor = activeAccent,
                 inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
             )
         )
+
+        if (resolvedError != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+                    .testTag("${testTag}_error"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ErrorOutline,
+                    contentDescription = "Percentage error",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(2.dp))
+                Text(
+                    text = resolvedError,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
     }
 }
 

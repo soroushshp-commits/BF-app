@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.blastfurnace.kmpvtr"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
-    versionName = "3.0"
+    versionCode = 7
+    versionName = "7.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

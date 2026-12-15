@@ -180,11 +180,16 @@ class BlastFurnaceViewModel : ViewModel() {
             val synced = when {
                 rawNext.oxygenEnrichmentPct != state.inputs.oxygenEnrichmentPct ||
                     rawNext.blastMoistureGPerNm3 != state.inputs.blastMoistureGPerNm3 -> {
+                    val nextO2 = (21.0f + rawNext.oxygenEnrichmentPct).coerceIn(15f, 60f)
+                    val nextH2o = (rawNext.blastMoistureGPerNm3 / 8.04f).coerceIn(0.0f, 15f)
+                    val nextN2 = (100f - nextO2 - nextH2o - newGas.ch4AuxPct - newGas.co2AuxPct - 0.8f)
+                        .coerceIn(10f, 90f)
                     rawNext.copy(
                         materials = rawNext.materials.copy(
                             inputGas = newGas.withField(
-                                o2 = (21.0f + rawNext.oxygenEnrichmentPct).coerceIn(15f, 60f),
-                                h2o = (rawNext.blastMoistureGPerNm3 / 8.04f).coerceIn(0.0f, 15f)
+                                o2 = nextO2,
+                                n2 = nextN2,
+                                h2o = nextH2o
                             )
                         )
                     )
