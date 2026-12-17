@@ -66,6 +66,11 @@ enum class BurdenShapeMode(
         shortLabel = "V-Shape",
         description = "Deep central coke valley; drives strong central gas flow & inverted-V cohesive zone."
     ),
+    V_COKE_ENCLOSED(
+        label = "V-Shape (Coke-Surrounded)",
+        shortLabel = "V-Coke Wrap",
+        description = "V-shaped ferrous burden lenses enclosed by coke at center, wall, above, and below."
+    ),
     M_SHAPE(
         label = "M-Shape (Balanced)",
         shortLabel = "M-Shape",
@@ -562,6 +567,8 @@ enum class FurnacePreset(
             burdenShapeMode = BurdenShapeMode.V_SHAPE,
             chuteTiltAngleDeg = 41f,
             centerCokeRatioPct = 24f,
+            ferrousBatchTons = 40.65f,
+            cokeBatchTons = 9.35f,
             batchWeightTons = 50f,
             tuyereDiameterMm = 125f,
             materials = MaterialInputs(
@@ -589,6 +596,8 @@ enum class FurnacePreset(
             burdenShapeMode = BurdenShapeMode.W_SHAPE,
             chuteTiltAngleDeg = 31f,
             centerCokeRatioPct = 5f,
+            ferrousBatchTons = 31.39f,
+            cokeBatchTons = 6.61f,
             batchWeightTons = 38f,
             tuyereDiameterMm = 115f,
             materials = MaterialInputs(
@@ -616,6 +625,8 @@ enum class FurnacePreset(
             burdenShapeMode = BurdenShapeMode.M_SHAPE,
             chuteTiltAngleDeg = 37f,
             centerCokeRatioPct = 14f,
+            ferrousBatchTons = 31.76f,
+            cokeBatchTons = 10.24f,
             batchWeightTons = 42f,
             tuyereDiameterMm = 125f,
             materials = MaterialInputs(
@@ -637,11 +648,19 @@ data class BlastFurnaceInputs(
     val burdenShapeMode: BurdenShapeMode = BurdenShapeMode.V_SHAPE,
     val chuteTiltAngleDeg: Float = 38f,
     val centerCokeRatioPct: Float = 18f,
-    val batchWeightTons: Float = 45f,
+    val ferrousBatchTons: Float = 35.7f,
+    val cokeBatchTons: Float = 9.3f,
+    val batchWeightTons: Float = ferrousBatchTons + cokeBatchTons,
     val tuyereDiameterMm: Float = 125f,
     val tuyereStates: List<Boolean> = List(26) { true },
     val materials: MaterialInputs = MaterialInputs()
-)
+) {
+    val totalChargeBatchTons: Float
+        get() = (ferrousBatchTons + cokeBatchTons).coerceAtLeast(1f)
+
+    val batchOreToCokeRatio: Float
+        get() = (ferrousBatchTons / cokeBatchTons.coerceAtLeast(0.5f)).coerceIn(0.4f, 12f)
+}
 
 data class GasComposition(
     val coPct: Float,

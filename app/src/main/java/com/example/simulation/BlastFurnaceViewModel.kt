@@ -177,7 +177,7 @@ class BlastFurnaceViewModel : ViewModel() {
             // Keep Parameters O2/moisture synced with Materials.inputGas and vice versa
             val oldGas = state.inputs.materials.inputGas
             val newGas = rawNext.materials.inputGas
-            val synced = when {
+            val gasSynced = when {
                 rawNext.oxygenEnrichmentPct != state.inputs.oxygenEnrichmentPct ||
                     rawNext.blastMoistureGPerNm3 != state.inputs.blastMoistureGPerNm3 -> {
                     val nextO2 = (21.0f + rawNext.oxygenEnrichmentPct).coerceIn(15f, 60f)
@@ -202,6 +202,34 @@ class BlastFurnaceViewModel : ViewModel() {
                 }
                 else -> rawNext
             }
+
+            // Keep separate Ferrous & Coke batch inputs unlinked from each other while syncing total batch & O/C
+            val synced = when {
+                gasSynced.ferrousBatchTons != state.inputs.ferrousBatchTons ||
+                    gasSynced.cokeBatchTons != state.inputs.cokeBatchTons -> {
+                    val fBatch = gasSynced.ferrousBatchTons.coerceIn(1f, 300f)
+                    val cBatch = gasSynced.cokeBatchTons.coerceIn(0.5f, 120f)
+                    gasSynced.copy(
+                        ferrousBatchTons = fBatch,
+                        cokeBatchTons = cBatch,
+                        batchWeightTons = fBatch + cBatch,
+                        oreToCokeRatio = (fBatch / cBatch).coerceIn(0.4f, 12f)
+                    )
+                }
+                gasSynced.oreToCokeRatio != state.inputs.oreToCokeRatio -> {
+                    val total = (state.inputs.ferrousBatchTons + state.inputs.cokeBatchTons).coerceAtLeast(5f)
+                    val ratio = gasSynced.oreToCokeRatio.coerceIn(0.4f, 12f)
+                    val cBatch = total / (1f + ratio)
+                    val fBatch = total - cBatch
+                    gasSynced.copy(
+                        ferrousBatchTons = fBatch,
+                        cokeBatchTons = cBatch,
+                        batchWeightTons = total
+                    )
+                }
+                else -> gasSynced
+            }
+
             state.copy(
                 inputs = synced,
                 activePreset = null

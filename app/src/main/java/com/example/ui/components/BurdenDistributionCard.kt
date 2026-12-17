@@ -3,9 +3,12 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,8 +34,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.simulation.BlastFurnaceInputs
+import com.example.simulation.BurdenShapeMode
 import com.example.simulation.SimulationSnapshot
 import com.example.ui.theme.EmeraldOptimal
 import com.example.ui.theme.MoltenAmber
@@ -131,6 +136,7 @@ fun BurdenDistributionView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BurdenCrossSectionCard(
     inputs: BlastFurnaceInputs,
@@ -169,13 +175,14 @@ private fun BurdenCrossSectionCard(
                 }
             }
 
-            // Legend
-            Row(
+            // Legend (wraps cleanly in narrow dual-pane widths)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                LegendPill("Iron Ore Layer", VioletBurden)
-                LegendPill("Coke Layer", Color(0xFF94A3B8))
+                LegendPill("Ferrous Burden", VioletBurden)
+                LegendPill("Coke Layer", Color(0xFF1E2633), borderColor = Color(0xFF64748B))
                 LegendPill("Center Coke", MoltenAmber)
                 LegendPill("Gas Flow", TelemetryCyan)
             }
@@ -253,59 +260,131 @@ private fun BurdenCrossSectionCard(
                     return (node.oreLayerThicknessMm / (node.oreLayerThicknessMm + node.cokeLayerThicknessMm).coerceAtLeast(1f))
                 }
 
-                // Draw 5 alternating Ore & Coke layers following exact stockline contour
-                val layerCount = 5
+                // Draw alternating Ore & Coke layers following exact stockline contour
+                val totalBatch = inputs.totalChargeBatchTons
+                val layerCount = if (totalBatch > 80f) 4 else if (totalBatch < 30f) 6 else 5
                 val depthStep = (bottomY - stockBaseY) / layerCount
-                val batchFactor = (inputs.batchWeightTons / 75f).coerceIn(0.75f, 1.25f)
 
-                for (l in 0 until layerCount) {
-                    val fracY = (l.toFloat() / layerCount)
-                    val halfW = throatHalfW + (stackBottomHalfW - throatHalfW) * fracY
-                    val yTopLayer = stockBaseY + l * depthStep
-                    val yNextLayer = (yTopLayer + depthStep * 0.94f).coerceAtMost(bottomY)
-
-                    // Split into Ore sub-band and Coke sub-band with thickness modulated radially
-                    val orePath = Path()
-                    val cokePath = Path()
-
-                    // Top edge of ore layer (follows stocklineOffsetM)
+                if (inputs.burdenShapeMode == BurdenShapeMode.V_COKE_ENCLOSED) {
+                    // 1. Continuous dark coke bed matrix (flat center plateau + V-slope up to both walls)
+                    val cokeBedPath = Path()
                     for (i in 0 until totalSym) {
-                        val x = xForSym(i, halfW)
-                        val y = yTopLayer + stockOffsetForSym(i) * 14f
-                        if (i == 0) orePath.moveTo(x, y) else orePath.lineTo(x, y)
+                        val x = xForSym(i, throatHalfW)
+                        val y = (stockBaseY + stockOffsetForSym(i) * 14f).coerceAtMost(bottomY - 8f)
+                        if (i == 0) cokeBedPath.moveTo(x, y) else cokeBedPath.lineTo(x, y)
                     }
-                    // Bottom edge of ore / top edge of coke
-                    for (i in totalSym - 1 downTo 0) {
-                        val x = xForSym(i, halfW)
-                        val oreFrac = oreRatioForSym(i)
-                        val yMid = yTopLayer + (yNextLayer - yTopLayer) * oreFrac * batchFactor.coerceAtMost(1.05f) + stockOffsetForSym(i) * 14f
-                        orePath.lineTo(x, yMid.coerceAtMost(bottomY))
-                    }
-                    orePath.close()
-                    drawPath(orePath, color = VioletBurden.copy(alpha = 0.62f))
-                    drawPath(orePath, color = VioletBurden, style = Stroke(width = 1.3f))
+                    cokeBedPath.lineTo(cx + stackBottomHalfW, bottomY)
+                    cokeBedPath.lineTo(cx - stackBottomHalfW, bottomY)
+                    cokeBedPath.close()
+                    drawPath(cokeBedPath, color = Color(0xFF141820).copy(alpha = 0.94f))
+                    drawPath(cokeBedPath, color = Color(0xFF475569), style = Stroke(width = 1.4f))
 
-                    // Coke band directly beneath ore band
-                    for (i in 0 until totalSym) {
-                        val x = xForSym(i, halfW)
-                        val oreFrac = oreRatioForSym(i)
-                        val yMid = yTopLayer + (yNextLayer - yTopLayer) * oreFrac * batchFactor.coerceAtMost(1.05f) + stockOffsetForSym(i) * 14f
-                        if (i == 0) cokePath.moveTo(x, yMid.coerceAtMost(bottomY)) else cokePath.lineTo(x, yMid.coerceAtMost(bottomY))
+                    // 2. V-shaped ferrous burden lenses surrounded on all sides by coke
+                    //    (coke at center r < 0.20, coke at wall r > 0.89, and coke layers above & below)
+                    val oreFracAvg = (radial.sumOf { it.oreLayerThicknessMm.toDouble() } /
+                        radial.sumOf { (it.oreLayerThicknessMm + it.cokeLayerThicknessMm).toDouble() }.coerceAtLeast(1.0))
+                        .toFloat()
+                        .coerceIn(0.22f, 0.72f)
+                    val lensMaxThick = (depthStep * (0.24f + 0.48f * oreFracAvg)).coerceIn(6f, depthStep * 0.66f)
+                    val topCokeCap = (depthStep * 0.16f).coerceIn(3f, 8f)
+
+                    val sSteps = 16
+                    for (l in 0 until layerCount) {
+                        val fracY = l.toFloat() / layerCount
+                        val halfW = throatHalfW + (stackBottomHalfW - throatHalfW) * fracY
+                        val yBase = stockBaseY + l * depthStep + topCokeCap
+
+                        fun vSlopeY(sNorm: Float): Float {
+                            val idxF = sNorm * (bins - 1)
+                            val i0 = idxF.toInt().coerceIn(0, bins - 1)
+                            val i1 = (i0 + 1).coerceIn(0, bins - 1)
+                            val t = idxF - i0
+                            val off = radial[i0].stocklineOffsetM * (1f - t) + radial[i1].stocklineOffsetM * t
+                            return (yBase + off * 14f).coerceAtMost(bottomY)
+                        }
+
+                        // Draw symmetric Left (-1) and Right (+1) V-wings encased in coke
+                        for (side in listOf(-1f, 1f)) {
+                            val lensPath = Path()
+                            // Top contour: toe at s=0.18 rising to shoulder near s=0.62..0.82, tapering to wall tip s=0.89
+                            for (k in 0..sSteps) {
+                                val u = k.toFloat() / sSteps
+                                val s = 0.18f + u * (0.89f - 0.18f)
+                                val x = cx + side * s * halfW
+                                val ySlope = vSlopeY(s)
+                                // Flatten upper shoulder slightly past s=0.64 to match industrial V-lens profile
+                                val shoulderDrop = if (s > 0.64f) ((s - 0.64f) / 0.25f) * 3.5f else 0f
+                                val yTop = (ySlope + shoulderDrop).coerceAtMost(bottomY)
+                                if (k == 0) lensPath.moveTo(x, yTop) else lensPath.lineTo(x, yTop)
+                            }
+                            // Bottom contour back from s=0.89 to s=0.18
+                            for (k in sSteps downTo 0) {
+                                val u = k.toFloat() / sSteps
+                                val s = 0.18f + u * (0.89f - 0.18f)
+                                val x = cx + side * s * halfW
+                                val ySlope = vSlopeY(s)
+                                val shoulderDrop = if (s > 0.64f) ((s - 0.64f) / 0.25f) * 3.5f else 0f
+                                val yTop = ySlope + shoulderDrop
+                                val taper = kotlin.math.sin(u * PI.toFloat()).coerceIn(0f, 1f)
+                                val yBot = (yTop + lensMaxThick * taper).coerceAtMost(bottomY)
+                                lensPath.lineTo(x, yBot)
+                            }
+                            lensPath.close()
+                            drawPath(lensPath, color = VioletBurden.copy(alpha = 0.78f))
+                            drawPath(lensPath, color = VioletBurden, style = Stroke(width = 1.25f))
+                        }
                     }
-                    for (i in totalSym - 1 downTo 0) {
-                        val x = xForSym(i, halfW)
-                        val yBot = yNextLayer + stockOffsetForSym(i) * 14f
-                        cokePath.lineTo(x, yBot.coerceAtMost(bottomY))
+                } else {
+                    for (l in 0 until layerCount) {
+                        val fracY = (l.toFloat() / layerCount)
+                        val halfW = throatHalfW + (stackBottomHalfW - throatHalfW) * fracY
+                        val yTopLayer = stockBaseY + l * depthStep
+                        val yNextLayer = (yTopLayer + depthStep * 0.94f).coerceAtMost(bottomY)
+
+                        // Split into Ore sub-band and Coke sub-band with thickness modulated radially by separate batches
+                        val orePath = Path()
+                        val cokePath = Path()
+
+                        // Top edge of ore layer (follows stocklineOffsetM)
+                        for (i in 0 until totalSym) {
+                            val x = xForSym(i, halfW)
+                            val y = yTopLayer + stockOffsetForSym(i) * 14f
+                            if (i == 0) orePath.moveTo(x, y) else orePath.lineTo(x, y)
+                        }
+                        // Bottom edge of ore / top edge of coke
+                        for (i in totalSym - 1 downTo 0) {
+                            val x = xForSym(i, halfW)
+                            val oreFrac = oreRatioForSym(i)
+                            val yMid = yTopLayer + (yNextLayer - yTopLayer) * oreFrac + stockOffsetForSym(i) * 14f
+                            orePath.lineTo(x, yMid.coerceAtMost(bottomY))
+                        }
+                        orePath.close()
+                        drawPath(orePath, color = VioletBurden.copy(alpha = 0.66f))
+                        drawPath(orePath, color = VioletBurden, style = Stroke(width = 1.3f))
+
+                        // Coke band directly beneath ore band
+                        for (i in 0 until totalSym) {
+                            val x = xForSym(i, halfW)
+                            val oreFrac = oreRatioForSym(i)
+                            val yMid = yTopLayer + (yNextLayer - yTopLayer) * oreFrac + stockOffsetForSym(i) * 14f
+                            if (i == 0) cokePath.moveTo(x, yMid.coerceAtMost(bottomY)) else cokePath.lineTo(x, yMid.coerceAtMost(bottomY))
+                        }
+                        for (i in totalSym - 1 downTo 0) {
+                            val x = xForSym(i, halfW)
+                            val yBot = yNextLayer + stockOffsetForSym(i) * 14f
+                            cokePath.lineTo(x, yBot.coerceAtMost(bottomY))
+                        }
+                        cokePath.close()
+                        drawPath(cokePath, color = Color(0xFF1A2230).copy(alpha = 0.85f))
+                        drawPath(cokePath, color = Color(0xFF475569).copy(alpha = 0.7f), style = Stroke(width = 0.8f))
                     }
-                    cokePath.close()
-                    drawPath(cokePath, color = Color(0xFF64748B).copy(alpha = 0.55f))
                 }
 
                 // Center Coke Chimney Highlight
                 if (inputs.centerCokeRatioPct > 8f) {
                     val chimneyHalfW = 8f + (inputs.centerCokeRatioPct / 35f) * 26f
                     drawRect(
-                        color = MoltenAmber.copy(alpha = 0.34f),
+                        color = MoltenAmber.copy(alpha = if (inputs.burdenShapeMode == BurdenShapeMode.V_COKE_ENCLOSED) 0.22f else 0.34f),
                         topLeft = Offset(cx - chimneyHalfW, stockBaseY + 2f),
                         size = androidx.compose.ui.geometry.Size(chimneyHalfW * 2f, bottomY - stockBaseY - 4f)
                     )
@@ -365,16 +444,21 @@ private fun BurdenCrossSectionCard(
 }
 
 @Composable
-private fun LegendPill(label: String, color: Color) {
+private fun LegendPill(label: String, color: Color, borderColor: Color? = null) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(9.dp)
                 .clip(CircleShape)
                 .background(color)
+                .then(
+                    if (borderColor != null) {
+                        Modifier.border(1.dp, borderColor, CircleShape)
+                    } else Modifier
+                )
         )
         Text(
             text = label,
@@ -401,13 +485,15 @@ private fun BurdenStatPill(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
             color = accent,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -434,7 +520,8 @@ private fun CalculatedVoidagesSummaryCard(snapshot: SimulationSnapshot) {
                 Text(
                     text = "Calculated Zone Voidages (ε)",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
                 Text(
                     text = "${snapshot.furnaceWorkingVolumeM3.toInt()} m³ BF",
@@ -496,7 +583,8 @@ private fun BrinkmanFlowSummaryCard(snapshot: SimulationSnapshot) {
                 Text(
                     text = "Darcy–Brinkman–Forchheimer Flow",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
                 Text(
                     text = "δB = ${String.format("%.2f", snapshot.brinkmanWallBoundaryLayerM)} m",

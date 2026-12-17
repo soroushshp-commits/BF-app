@@ -199,15 +199,45 @@ fun ParametersPanel(
                     )
 
                     DualSliderNumberRow(
-                        label = "Charge Batch Weight (Layer Size)",
+                        label = "Ferrous Charge Batch (Ore/Sinter/Pellet)",
                         unit = "t",
-                        value = inputs.batchWeightTons,
-                        valueRange = 20f..200f,
-                        decimals = 0,
-                        accent = TelemetryCyan,
-                        testTag = "slider_batch_weight",
-                        onValueChange = { v -> onUpdateInputs { it.copy(batchWeightTons = v) } }
+                        value = inputs.ferrousBatchTons,
+                        valueRange = 5f..180f,
+                        decimals = 1,
+                        accent = VioletBurden,
+                        testTag = "slider_ferrous_batch",
+                        onValueChange = { v -> onUpdateInputs { it.copy(ferrousBatchTons = v) } }
                     )
+
+                    DualSliderNumberRow(
+                        label = "Coke Charge Batch",
+                        unit = "t",
+                        value = inputs.cokeBatchTons,
+                        valueRange = 2f..60f,
+                        decimals = 1,
+                        accent = MoltenAmber,
+                        testTag = "slider_coke_batch",
+                        onValueChange = { v -> onUpdateInputs { it.copy(cokeBatchTons = v) } }
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("batch_split_summary"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Total Charge Batch: ${String.format("%.1f", inputs.totalChargeBatchTons)} t",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = TelemetryCyan
+                        )
+                        Text(
+                            text = "Batch O/C: ${String.format("%.2f", inputs.batchOreToCokeRatio)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

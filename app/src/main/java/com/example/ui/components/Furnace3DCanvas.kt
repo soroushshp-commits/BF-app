@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,10 +20,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Grain
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Thermostat
@@ -37,11 +41,13 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -63,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.example.simulation.AxialNode
 import com.example.simulation.BlastFurnaceInputs
 import com.example.simulation.BlastFurnacePhysicsEngine
+import com.example.simulation.BurdenShapeMode
 import com.example.simulation.CohesiveZoneShape
 import com.example.simulation.RadialBurdenNode
 import com.example.simulation.SimulationSnapshot
@@ -120,6 +127,7 @@ fun Furnace3DVisualizerCard(
     var zoom by remember { mutableFloatStateOf(1.0f) }
     var animPhase by remember { mutableFloatStateOf(0f) }
     var viewModeIndex by remember { mutableIntStateOf(0) } // 0 = 3D Cutaway, 1 = Top-Down 26 Tuyeres
+    var showCompactZoneDetails by remember { mutableStateOf(false) }
 
     LaunchedEffect(isRunning, autoRotate) {
         var lastNanos = 0L
@@ -139,387 +147,573 @@ fun Furnace3DVisualizerCard(
         }
     }
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Mode Selector: 3D Cutaway vs Top-Down 26 Tuyeres
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("furnace_view_mode_toggle")
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isCompactHeight = maxHeight < 460.dp
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 8.dp)
         ) {
-            listOf(
-                "3D Thermal (2,000 m³)",
-                "Top-Down Tuyeres (${snapshot.activeTuyereCount}/26)"
-            ).forEachIndexed { idx, label ->
-                SegmentedButton(
-                    selected = viewModeIndex == idx,
-                    onClick = { viewModeIndex = idx },
-                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
-                    modifier = Modifier.testTag("furnace_view_tab_$idx")
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // Viewport Container (3D Cutaway OR Interactive 26-Tuyere Top-Down)
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-        ) {
-            if (viewModeIndex == 1) {
-                TuyereTopDownView(
-                    inputs = inputs,
-                    snapshot = snapshot,
-                    animPhase = animPhase,
-                    onToggleTuyere = onToggleTuyere,
-                    onSetTuyereStates = onSetTuyereStates,
-                    onUpdateTuyereDiameter = onUpdateTuyereDiameter
-                )
-            } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    val outlineColor = MaterialTheme.colorScheme.outline
-                    val surfaceColor = MaterialTheme.colorScheme.surface
-                    val highlightCyan = TelemetryCyan
-
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("furnace_3d_canvas")
-                            .pointerInput(Unit) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    yaw += dragAmount.x * 0.0085f
-                                    pitch = (pitch + dragAmount.y * 0.0065f).coerceIn(-0.62f, 0.78f)
-                                }
-                            }
-                    ) {
-                        drawFurnace3DScene(
-                            inputs = inputs,
-                            snapshot = snapshot,
-                            selectedZone = selectedZone,
-                            yaw = yaw,
-                            pitch = pitch,
-                            zoom = zoom,
-                            animPhase = animPhase,
-                            cutawayEnabled = cutawayEnabled,
-                            showFlowVectors = showFlowVectors,
-                            showThermalZones = showThermalZones,
-                            showBurdenLayers = showBurdenLayers,
-                            shellColor = outlineColor,
-                            bgColor = surfaceColor,
-                            highlightColor = highlightCyan
-                        )
-                    }
-
-                    // Top-left Thermal & Pressure Color Legend
-                    ThermalAndPressureLegend(
-                        snapshot = snapshot,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp)
-                    )
-
-                // Top-right 3D Camera & Layer Controls
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(4.dp)
-                    ) {
-                        IconButton(
-                            onClick = onToggleCutaway,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("toggle_cutaway_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Visibility,
-                                contentDescription = "Toggle cutaway shell",
-                                tint = if (cutawayEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = onToggleFlowVectors,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("toggle_vectors_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Air,
-                                contentDescription = "Toggle flow vectors",
-                                tint = if (showFlowVectors) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = onToggleThermalZones,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("toggle_zones_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Layers,
-                                contentDescription = "Toggle thermal zones",
-                                tint = if (showThermalZones) MoltenAmber else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = onToggleBurdenLayers,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("toggle_burden_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Grain,
-                                contentDescription = "Toggle burden layers",
-                                tint = if (showBurdenLayers) VioletBurden else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = onToggleAutoRotate,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("toggle_autorotate_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.RotateRight,
-                                contentDescription = "Toggle auto spin",
-                                tint = if (autoRotate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                yaw = 0.42f
-                                pitch = 0.24f
-                                zoom = 1.0f
-                            },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("reset_3d_camera_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CenterFocusStrong,
-                                contentDescription = "Reset 3D camera",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                // Bottom-left Touch Orbit Hint & Zoom Pill
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "Drag to orbit 3D",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "•",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                        Surface(
-                            onClick = { zoom = if (zoom < 1.25f) 1.35f else 1.0f },
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                text = if (zoom > 1.1f) "1.35×" else "1.0×",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Bottom-right Tuyere & Cohesive Telemetry Badge
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(12.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "${snapshot.burdenShapeMode.shortLabel} • ${snapshot.cohesiveZoneShape.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = VioletBurden
-                        )
-                        Text(
-                            text = "${snapshot.activeTuyereCount}/26 Tuyeres • ${snapshot.racewayGasVelocityMs.toInt()} m/s",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TelemetryCyan
-                        )
-                    }
-                }
-            }
-            }
-        }
-
-        // Zone Selector Strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ThermalZoneId.entries.forEach { zone ->
-                val isSelected = zone == selectedZone
-                val zoneSummary = snapshot.zones.find { it.id == zone }
-                val badgeTemp = zoneSummary?.avgTempC?.toInt() ?: 0
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onSelectZone(zone) },
-                    modifier = Modifier.testTag("zone_chip_${zone.name.lowercase()}"),
-                    label = {
-                        Text(
-                            text = "${zone.shortTitle} ${badgeTemp}°C",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                )
-            }
-        }
-
-        // Selected Zone Telemetry Detail Card
-        val selectedSummary = snapshot.zones.find { it.id == selectedZone }
-        if (selectedSummary != null) {
-            Surface(
+            // Mode Selector: 3D Cutaway vs Top-Down 26 Tuyeres
+            SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("selected_zone_inspector"),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                    .testTag("furnace_view_mode_toggle")
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(temperatureToColor(selectedSummary.peakTempC))
-                            )
-                            Text(
-                                text = selectedZone.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Text(
-                            text = "Depth ${selectedZone.elevationRangeM}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Text(
-                        text = selectedZone.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MiniZoneMetric(
-                            label = "Avg / Peak T",
-                            value = "${selectedSummary.avgTempC.toInt()} / ${selectedSummary.peakTempC.toInt()}°C",
-                            accent = temperatureToColor(selectedSummary.peakTempC),
-                            modifier = Modifier.weight(1f)
-                        )
-                        MiniZoneMetric(
-                            label = "Pressure",
-                            value = "${selectedSummary.avgPressureKPa.toInt()} kPa",
-                            accent = TelemetryCyan,
-                            modifier = Modifier.weight(1f)
-                        )
-                        MiniZoneMetric(
-                            label = "Gas Speed",
-                            value = "${String.format("%.1f", selectedSummary.avgGasVelocityMs)} m/s",
-                            accent = MoltenAmber,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                listOf(
+                    "3D Thermal (2,000 m³)",
+                    "Top-Down Tuyeres (${snapshot.activeTuyereCount}/26)"
+                ).forEachIndexed { idx, label ->
+                    SegmentedButton(
+                        selected = viewModeIndex == idx,
+                        onClick = { viewModeIndex = idx },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
+                        modifier = Modifier.testTag("furnace_view_tab_$idx")
                     ) {
                         Text(
-                            text = selectedSummary.keyReaction,
+                            text = label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = selectedSummary.dominantGasSpecies,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+
+            // Viewport Container (3D Cutaway OR Interactive 26-Tuyere Top-Down)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = RoundedCornerShape(if (isCompactHeight) 16.dp else 20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+            ) {
+                if (viewModeIndex == 1) {
+                    TuyereTopDownView(
+                        inputs = inputs,
+                        snapshot = snapshot,
+                        animPhase = animPhase,
+                        onToggleTuyere = onToggleTuyere,
+                        onSetTuyereStates = onSetTuyereStates,
+                        onUpdateTuyereDiameter = onUpdateTuyereDiameter
+                    )
+                } else {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        val outlineColor = MaterialTheme.colorScheme.outline
+                        val surfaceColor = MaterialTheme.colorScheme.surface
+                        val highlightCyan = TelemetryCyan
+
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("furnace_3d_canvas")
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        yaw += dragAmount.x * 0.0085f
+                                        pitch = (pitch + dragAmount.y * 0.0065f).coerceIn(-0.62f, 0.78f)
+                                    }
+                                }
+                        ) {
+                            drawFurnace3DScene(
+                                inputs = inputs,
+                                snapshot = snapshot,
+                                selectedZone = selectedZone,
+                                yaw = yaw,
+                                pitch = pitch,
+                                zoom = zoom,
+                                animPhase = animPhase,
+                                cutawayEnabled = cutawayEnabled,
+                                showFlowVectors = showFlowVectors,
+                                showThermalZones = showThermalZones,
+                                showBurdenLayers = showBurdenLayers,
+                                shellColor = outlineColor,
+                                bgColor = surfaceColor,
+                                highlightColor = highlightCyan
+                            )
+                        }
+
+                        // Top-left Thermal & Pressure Color Legend
+                        ThermalAndPressureLegend(
+                            snapshot = snapshot,
+                            compact = isCompactHeight,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(if (isCompactHeight) 8.dp else 12.dp)
+                        )
+
+                        // Top-right 3D Camera & Layer Controls (3x2 grid in compact height, column in portrait)
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(if (isCompactHeight) 6.dp else 10.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        ) {
+                            val iconSize = if (isCompactHeight) 18.dp else 22.dp
+                            if (isCompactHeight) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(2.dp)
+                                ) {
+                                    Row {
+                                        IconButton(
+                                            onClick = onToggleCutaway,
+                                            modifier = Modifier.testTag("toggle_cutaway_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Visibility,
+                                                contentDescription = "Toggle cutaway shell",
+                                                tint = if (cutawayEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(iconSize)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = onToggleFlowVectors,
+                                            modifier = Modifier.testTag("toggle_vectors_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Air,
+                                                contentDescription = "Toggle flow vectors",
+                                                tint = if (showFlowVectors) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(iconSize)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = onToggleThermalZones,
+                                            modifier = Modifier.testTag("toggle_zones_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Layers,
+                                                contentDescription = "Toggle thermal zones",
+                                                tint = if (showThermalZones) MoltenAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(iconSize)
+                                            )
+                                        }
+                                    }
+                                    Row {
+                                        IconButton(
+                                            onClick = onToggleBurdenLayers,
+                                            modifier = Modifier.testTag("toggle_burden_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Grain,
+                                                contentDescription = "Toggle burden layers",
+                                                tint = if (showBurdenLayers) VioletBurden else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(iconSize)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = onToggleAutoRotate,
+                                            modifier = Modifier.testTag("toggle_autorotate_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.RotateRight,
+                                                contentDescription = "Toggle auto spin",
+                                                tint = if (autoRotate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(iconSize)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                yaw = 0.42f
+                                                pitch = 0.24f
+                                                zoom = 1.0f
+                                            },
+                                            modifier = Modifier.testTag("reset_3d_camera_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CenterFocusStrong,
+                                                contentDescription = "Reset 3D camera",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(iconSize)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(2.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = onToggleCutaway,
+                                        modifier = Modifier.testTag("toggle_cutaway_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Visibility,
+                                            contentDescription = "Toggle cutaway shell",
+                                            tint = if (cutawayEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(iconSize)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onToggleFlowVectors,
+                                        modifier = Modifier.testTag("toggle_vectors_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Air,
+                                            contentDescription = "Toggle flow vectors",
+                                            tint = if (showFlowVectors) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(iconSize)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onToggleThermalZones,
+                                        modifier = Modifier.testTag("toggle_zones_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Layers,
+                                            contentDescription = "Toggle thermal zones",
+                                            tint = if (showThermalZones) MoltenAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(iconSize)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onToggleBurdenLayers,
+                                        modifier = Modifier.testTag("toggle_burden_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Grain,
+                                            contentDescription = "Toggle burden layers",
+                                            tint = if (showBurdenLayers) VioletBurden else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(iconSize)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onToggleAutoRotate,
+                                        modifier = Modifier.testTag("toggle_autorotate_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.RotateRight,
+                                            contentDescription = "Toggle auto spin",
+                                            tint = if (autoRotate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(iconSize)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            yaw = 0.42f
+                                            pitch = 0.24f
+                                            zoom = 1.0f
+                                        },
+                                        modifier = Modifier.testTag("reset_3d_camera_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CenterFocusStrong,
+                                            contentDescription = "Reset 3D camera",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(iconSize)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom-left Touch Orbit Hint & Zoom Pill
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(if (isCompactHeight) 8.dp else 12.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                if (!isCompactHeight) {
+                                    Text(
+                                        text = "Drag to orbit 3D",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "•",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                                Surface(
+                                    onClick = { zoom = if (zoom < 1.25f) 1.35f else 1.0f },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = if (zoom > 1.1f) "1.35×" else "1.0×",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Bottom-right Tuyere & Cohesive Telemetry Badge
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(if (isCompactHeight) 8.dp else 12.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${snapshot.burdenShapeMode.shortLabel} • ${snapshot.cohesiveZoneShape.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VioletBurden,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${snapshot.activeTuyereCount}/26 Tuyeres • ${snapshot.racewayGasVelocityMs.toInt()} m/s",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TelemetryCyan,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        // Compact-height expandable Zone Inspector Overlay
+                        val selectedSummaryOverlay = snapshot.zones.find { it.id == selectedZone }
+                        if (isCompactHeight && showCompactZoneDetails && selectedSummaryOverlay != null) {
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(8.dp)
+                                    .testTag("selected_zone_inspector"),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .padding(10.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${selectedZone.title} (${selectedZone.elevationRangeM})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        IconButton(onClick = { showCompactZoneDetails = false }) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Close zone details",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = selectedZone.description,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        MiniZoneMetric(
+                                            label = "Avg / Peak",
+                                            value = "${selectedSummaryOverlay.avgTempC.toInt()}/${selectedSummaryOverlay.peakTempC.toInt()}°C",
+                                            accent = temperatureToColor(selectedSummaryOverlay.peakTempC),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        MiniZoneMetric(
+                                            label = "Pressure",
+                                            value = "${selectedSummaryOverlay.avgPressureKPa.toInt()} kPa",
+                                            accent = TelemetryCyan,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        MiniZoneMetric(
+                                            label = "Gas",
+                                            value = "${String.format("%.1f", selectedSummaryOverlay.avgGasVelocityMs)} m/s",
+                                            accent = MoltenAmber,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Zone Selector Strip + Compact Details Trigger
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ThermalZoneId.entries.forEach { zone ->
+                        val isSelected = zone == selectedZone
+                        val zoneSummary = snapshot.zones.find { it.id == zone }
+                        val badgeTemp = zoneSummary?.avgTempC?.toInt() ?: 0
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectZone(zone) },
+                            modifier = Modifier.testTag("zone_chip_${zone.name.lowercase()}"),
+                            label = {
+                                Text(
+                                    text = "${zone.shortTitle} ${badgeTemp}°C",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        )
+                    }
+                }
+                if (isCompactHeight && viewModeIndex == 0) {
+                    FilterChip(
+                        selected = showCompactZoneDetails,
+                        onClick = { showCompactZoneDetails = !showCompactZoneDetails },
+                        modifier = Modifier.testTag("compact_zone_details_toggle"),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = "Zone details",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "Zone",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    )
+                }
+            }
+
+            // Selected Zone Telemetry Detail Card (full height only — in compact height it opens as overlay)
+            val selectedSummary = snapshot.zones.find { it.id == selectedZone }
+            if (!isCompactHeight && selectedSummary != null) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("selected_zone_inspector"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(temperatureToColor(selectedSummary.peakTempC))
+                                )
+                                Text(
+                                    text = selectedZone.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = "Depth ${selectedZone.elevationRangeM}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Text(
+                            text = selectedZone.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MiniZoneMetric(
+                                label = "Avg / Peak T",
+                                value = "${selectedSummary.avgTempC.toInt()} / ${selectedSummary.peakTempC.toInt()}°C",
+                                accent = temperatureToColor(selectedSummary.peakTempC),
+                                modifier = Modifier.weight(1f)
+                            )
+                            MiniZoneMetric(
+                                label = "Pressure",
+                                value = "${selectedSummary.avgPressureKPa.toInt()} kPa",
+                                accent = TelemetryCyan,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MiniZoneMetric(
+                                label = "Gas Speed",
+                                value = "${String.format("%.1f", selectedSummary.avgGasVelocityMs)} m/s",
+                                accent = MoltenAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = selectedSummary.keyReaction,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = selectedSummary.dominantGasSpecies,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -557,8 +751,10 @@ private fun MiniZoneMetric(
 @Composable
 private fun ThermalAndPressureLegend(
     snapshot: SimulationSnapshot,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val barWidth = if (compact) 76.dp else 96.dp
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
@@ -566,8 +762,11 @@ private fun ThermalAndPressureLegend(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(
+                horizontal = if (compact) 8.dp else 10.dp,
+                vertical = if (compact) 5.dp else 8.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -580,14 +779,14 @@ private fun ThermalAndPressureLegend(
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
-                    text = "Thermal Zones",
+                    text = if (compact) "Thermal" else "Thermal Zones",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
             Box(
                 modifier = Modifier
-                    .width(96.dp)
+                    .width(barWidth)
                     .height(6.dp)
                     .clip(RoundedCornerShape(3.dp))
                     .background(
@@ -603,7 +802,7 @@ private fun ThermalAndPressureLegend(
                     )
             )
             Row(
-                modifier = Modifier.width(96.dp),
+                modifier = Modifier.width(barWidth),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
@@ -642,7 +841,7 @@ private fun DrawScope.drawFurnace3DScene(
     val midY = BlastFurnacePhysicsEngine.TOTAL_HEIGHT_M * 0.5f // 14.0f
     val tuyereYWorld = BlastFurnacePhysicsEngine.TUYERE_ELEVATION_M - midY // 10.5f
     val minDim = minOf(size.width, size.height)
-    val worldScale = (minDim / 33.5f) * zoom
+    val worldScale = (minOf(size.height, size.width * 1.85f) / 32.5f) * zoom
     val focal = 54f
 
     fun project(p: Vec3): ProjectedPoint {
@@ -801,31 +1000,50 @@ private fun DrawScope.drawFurnace3DScene(
     // 1.5 Draw 3D Burden Shape Stockline, Descending Ore/Coke Strata & Rotating Chute
     if (showBurdenLayers && snapshot.radialBurdenProfile.isNotEmpty()) {
         val radialBins = snapshot.radialBurdenProfile
-        val layerSpacing = (1.85f * (inputs.batchWeightTons / 45f).coerceIn(0.65f, 1.45f))
+        val layerSpacing = (1.85f * (inputs.totalChargeBatchTons / 45f).coerceIn(0.65f, 1.45f))
         val descentOffset = (animPhase * (snapshot.burdenDescentRateMPerHr / 5.8f) * 0.72f) % (layerSpacing * 2f)
         val czLimitH = (snapshot.cohesiveZoneApexHeightM - 0.7f).coerceIn(11.0f, 16.5f)
+        val isCokeWrappedV = inputs.burdenShapeMode == BurdenShapeMode.V_COKE_ENCLOSED
 
         // Draw descending alternating Ore & Coke shaped surfaces
         var layerIdx = 0
         var baseH = 0.95f + descentOffset
         while (baseH < czLimitH) {
             val isOreLayer = layerIdx % 2 == 0
-            val layerColor = if (isOreLayer) VioletBurden else Color(0xFF94A3B8)
+            val layerColor = if (isOreLayer) VioletBurden else Color(0xFF475569)
             val outerR = BlastFurnacePhysicsEngine.furnaceRadiusAt(baseH) * 0.90f
 
-            // Draw concentric rings sculpted by stocklineOffsetM (V / M / Flat / W shape)
-            val contourFractions = listOf(0.18f, 0.48f, 0.75f, 0.96f)
+            // Draw concentric rings sculpted by stocklineOffsetM (V / V-Coke Wrap / M / Flat / W shape)
+            val contourFractions = if (isCokeWrappedV && isOreLayer) {
+                listOf(0.24f, 0.48f, 0.70f, 0.86f)
+            } else {
+                listOf(0.18f, 0.48f, 0.75f, 0.96f)
+            }
             for (rf in contourFractions) {
                 val rNode = findNearestRadialNode(radialBins, rf)
                 val ySculpted = (baseH + rNode.stocklineOffsetM * 0.85f) - midY
-                val alphaScale = if (rf == 0.96f || rf == 0.48f) 0.55f else 0.35f
+                val alphaScale = if (rf >= 0.84f || rf == 0.48f) 0.55f else 0.35f
                 draw3DHorizontalDisk(
                     yWorld = ySculpted,
                     radius = outerR * rf,
                     segments = 22,
-                    color = layerColor.copy(alpha = if (isOreLayer) 0.14f else 0.10f),
+                    color = layerColor.copy(alpha = if (isOreLayer) 0.14f else 0.14f),
                     strokeColor = layerColor.copy(alpha = alphaScale),
                     strokeWidth = if (layerIdx == 0) 1.7f else 1.1f,
+                    project = ::project
+                )
+            }
+
+            // Outer wall coke ring collar for V_COKE_ENCLOSED mode
+            if (isCokeWrappedV && isOreLayer) {
+                val wallNode = findNearestRadialNode(radialBins, 0.98f)
+                draw3DHorizontalDisk(
+                    yWorld = (baseH + wallNode.stocklineOffsetM * 0.85f) - midY,
+                    radius = outerR * 0.96f,
+                    segments = 22,
+                    color = Color(0xFF1E293B).copy(alpha = 0.20f),
+                    strokeColor = MoltenAmber.copy(alpha = 0.45f),
+                    strokeWidth = 1.4f,
                     project = ::project
                 )
             }

@@ -128,15 +128,26 @@ object BlastFurnacePhysicsEngine {
         val sizeRatio = (min(ferrousDiamMm, cokeDiamMm) / max(ferrousDiamMm, cokeDiamMm)).coerceIn(0.05f, 1.0f)
         val mixingVoidLoss = (0.048f * (1f - sizeRatio)).coerceIn(0f, 0.045f)
 
+        val effectiveBatchTons = inputs.totalChargeBatchTons
+        val defaults = BlastFurnaceInputs()
+        val batchChangedDirectly =
+            inputs.ferrousBatchTons != defaults.ferrousBatchTons ||
+                inputs.cokeBatchTons != defaults.cokeBatchTons
+        val effectiveOreToCoke = if (batchChangedDirectly && inputs.oreToCokeRatio == defaults.oreToCokeRatio) {
+            inputs.batchOreToCokeRatio
+        } else {
+            inputs.oreToCokeRatio
+        }
+
         // Alternating layer volume fractions in stack (from O/C ratio and bulk densities)
-        val volRatioFerrousToCoke = (inputs.oreToCokeRatio / blendedBulkDensity) / (1f / cokeBulkDensity)
+        val volRatioFerrousToCoke = (effectiveOreToCoke / blendedBulkDensity) / (1f / cokeBulkDensity)
         val volFracFerrous = (volRatioFerrousToCoke / (1f + volRatioFerrousToCoke)).coerceIn(0.25f, 0.82f)
         val volFracCoke = 1f - volFracFerrous
 
         // Interface fraction increases with smaller batch weights (more ore/coke interfaces per meter)
         val deltaMix = (
             0.075f * min(volFracFerrous, volFracCoke) *
-                (45f / inputs.batchWeightTons.coerceAtLeast(15f)).pow(0.35f)
+                (45f / effectiveBatchTons.coerceAtLeast(15f)).pow(0.35f)
             ).coerceIn(0.01f, 0.09f)
         val epsMix = (volFracFerrous * epsFerrous + volFracCoke * epsCoke - mixingVoidLoss).coerceIn(0.16f, 0.62f)
 
@@ -250,6 +261,7 @@ object BlastFurnacePhysicsEngine {
 
         val radialBurdenProfile = computeBrinkmanRadialProfile(
             inputs = inputs,
+            effectiveOreToCoke = effectiveOreToCoke,
             baseBurdenVoidage = burdenVoidage,
             kFerrous = kFerrous,
             kCoke = kCoke,
@@ -271,6 +283,7 @@ object BlastFurnacePhysicsEngine {
 
         val burdenEtaBonus = when (inputs.burdenShapeMode) {
             BurdenShapeMode.M_SHAPE -> +1.8f
+            BurdenShapeMode.V_COKE_ENCLOSED -> +1.3f
             BurdenShapeMode.V_SHAPE -> +0.9f
             BurdenShapeMode.FLAT -> -0.6f
             BurdenShapeMode.W_SHAPE -> -2.2f
@@ -283,7 +296,7 @@ object BlastFurnacePhysicsEngine {
         val carbonSupplyRatio = (effectiveCarbonKgPerTHM / 402f).coerceIn(0.75f, 1.35f)
 
         val burdenPermeabilityFactor = (
-            1.0f - 0.14f * ((inputs.oreToCokeRatio - 3.85f) / 1.4f) +
+            1.0f - 0.14f * ((effectiveOreToCoke - 3.85f) / 1.4f) +
                 0.08f * ((blendedFePct - 62f) / 6f) +
                 (inputs.centerCokeRatioPct - 18f) * 0.0025f +
                 (burdenVoidage - 0.445f) * 0.9f +
@@ -294,7 +307,7 @@ object BlastFurnacePhysicsEngine {
             48.5f +
                 burdenEtaBonus +
                 ferrousReducibilityBonus +
-                (inputs.oreToCokeRatio - 3.85f) * 3.1f +
+                (effectiveOreToCoke - 3.85f) * 3.1f +
                 (blendedFePct - 62.0f) * 0.38f -
                 (effectiveBlastFlowNm3Min - 3600f) * 0.0022f +
                 (inputs.topPressureKPa - 210f) * 0.022f -
@@ -310,7 +323,7 @@ object BlastFurnacePhysicsEngine {
                 (targetEtaCo - 48.5f) * 1.4f +
                 (fuelRate - 480f) * 0.18f
             ).coerceIn(190f, 330f)
-        val oreConstraintFactor = (inputs.oreToCokeRatio / 3.85f).pow(0.24f).coerceIn(0.85f, 1.18f)
+        val oreConstraintFactor = (effectiveOreToCoke / 3.85f).pow(0.24f).coerceIn(0.85f, 1.18f)
         val targetHmTph = if (activeTuyeres == 0) {
             0f
         } else {
@@ -331,7 +344,7 @@ object BlastFurnacePhysicsEngine {
         val heatInputIndex = (
             (raftC - 2150f) * 0.11f +
                 (effectiveCarbonKgPerTHM - 402f) * 0.34f -
-                (inputs.oreToCokeRatio - 3.85f) * 24f -
+                (effectiveOreToCoke - 3.85f) * 24f -
                 (moistureEqGrams - 14f) * 1.1f
             )
         val targetHmTemp = (1505f + heatInputIndex).coerceIn(1220f, 1700f)
@@ -345,7 +358,7 @@ object BlastFurnacePhysicsEngine {
             ).coerceIn(15.2f, 21.8f)
         val czThicknessM = (
             3.7f +
-                (inputs.oreToCokeRatio - 3.85f) * 0.78f -
+                (effectiveOreToCoke - 3.85f) * 0.78f -
                 (blendedFePct - 62.0f) * 0.10f
             ).coerceIn(2.2f, 5.4f)
         val czTop = (czCenterM - czThicknessM * 0.5f).coerceAtLeast(12.2f)
@@ -353,6 +366,7 @@ object BlastFurnacePhysicsEngine {
 
         val czShape = when (inputs.burdenShapeMode) {
             BurdenShapeMode.V_SHAPE -> if (centralGasFlowIndex >= 1.05f) CohesiveZoneShape.INVERTED_V else CohesiveZoneShape.DOUBLE_PEAK_M
+            BurdenShapeMode.V_COKE_ENCLOSED -> CohesiveZoneShape.INVERTED_V
             BurdenShapeMode.M_SHAPE -> CohesiveZoneShape.DOUBLE_PEAK_M
             BurdenShapeMode.FLAT -> CohesiveZoneShape.FLAT_ARCH
             BurdenShapeMode.W_SHAPE -> CohesiveZoneShape.W_ARCH
@@ -562,7 +576,7 @@ object BlastFurnacePhysicsEngine {
         val targetTopGasTemp = (
             175f +
                 (effectiveBlastFlowNm3Min - 3600f) * 0.020f -
-                (inputs.oreToCokeRatio - 3.85f) * 32f +
+                (effectiveOreToCoke - 3.85f) * 32f +
                 (50f - etaCo) * 2.8f -
                 blendedMoistureLoi * 4.5f
             ).coerceIn(60f, 450f)
@@ -580,14 +594,16 @@ object BlastFurnacePhysicsEngine {
 
         // 10. Two-Region Darcy-Brinkman-Forchheimer Pressure Drop & Velocity Vectors
         val burdenShapeResistanceFactor = when (inputs.burdenShapeMode) {
+            BurdenShapeMode.V_COKE_ENCLOSED -> 0.87f
             BurdenShapeMode.V_SHAPE -> 0.90f
             BurdenShapeMode.M_SHAPE -> 0.96f
             BurdenShapeMode.FLAT -> 1.06f
             BurdenShapeMode.W_SHAPE -> 1.18f
         } * (1.0f - (inputs.centerCokeRatioPct - 18f) * 0.0065f).coerceIn(0.84f, 1.16f) *
-            (1.0f - (inputs.batchWeightTons - 45f) * 0.0022f).coerceIn(0.90f, 1.10f)
+            (1.0f - (effectiveBatchTons - 45f) * 0.0022f).coerceIn(0.90f, 1.10f)
 
         val lowerShapeRootFactor = when (inputs.burdenShapeMode) {
+            BurdenShapeMode.V_COKE_ENCLOSED -> 0.91f
             BurdenShapeMode.V_SHAPE -> 0.94f
             BurdenShapeMode.M_SHAPE -> 0.98f
             BurdenShapeMode.FLAT -> 1.04f
@@ -1005,6 +1021,7 @@ object BlastFurnacePhysicsEngine {
      */
     private fun computeBrinkmanRadialProfile(
         inputs: BlastFurnaceInputs,
+        effectiveOreToCoke: Float,
         baseBurdenVoidage: Float,
         kFerrous: Float,
         kCoke: Float,
@@ -1034,6 +1051,11 @@ object BlastFurnacePhysicsEngine {
                 BurdenShapeMode.V_SHAPE -> {
                     1.25f * (1f - r).pow(1.4f) - 0.35f * r + chuteShift * 0.18f * (r - 0.5f)
                 }
+                BurdenShapeMode.V_COKE_ENCLOSED -> {
+                    // Flat central coke terrace (r <= 0.20) + sloped V rising toward coke shoulder at wall
+                    val rSlope = ((r - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                    1.18f * (1f - rSlope).pow(1.20f) - 0.32f * rSlope + chuteShift * 0.14f * (r - 0.5f)
+                }
                 BurdenShapeMode.M_SHAPE -> {
                     val ridge = -0.62f * exp(-((r - (0.54f + chuteShift * 0.12f)) / 0.22f).pow(2))
                     0.55f * (1f - r).pow(2) + ridge + 0.32f * r.pow(2)
@@ -1055,6 +1077,13 @@ object BlastFurnacePhysicsEngine {
                 BurdenShapeMode.V_SHAPE -> {
                     0.35f + 1.15f * r.pow(1.25f) + 0.28f * exp(-((r - oreFocusR) / 0.25f).pow(2))
                 }
+                BurdenShapeMode.V_COKE_ENCLOSED -> {
+                    // Center coke column (r < 0.22) + wall coke layer (r > 0.88) enclosing ferrous lens in 0.22..0.88
+                    val centerGate = 1f - exp(-((r / 0.25f).pow(2.6f)))
+                    val wallGate = 1f - 0.90f * exp(-(((1f - r) / 0.11f).pow(2.4f)))
+                    val lensPeak = 1.48f * exp(-(((r - (0.58f + chuteShift * 0.10f)) / 0.27f).pow(2)))
+                    0.09f + (0.45f + lensPeak) * centerGate * wallGate
+                }
                 BurdenShapeMode.M_SHAPE -> {
                     0.55f + 0.95f * exp(-((r - oreFocusR) / 0.28f).pow(2)) + 0.25f * r
                 }
@@ -1067,10 +1096,12 @@ object BlastFurnacePhysicsEngine {
             }
             // Center coke chimney suppresses O/C near center r < 0.32
             val centerSuppress = 1.0f - centerCokeFactor * 0.72f * exp(-(r / 0.24f).pow(2))
-            rawOreCoke[i] = (rawOC * centerSuppress).coerceAtLeast(0.18f)
+            rawOreCoke[i] = (rawOC * centerSuppress).coerceAtLeast(
+                if (inputs.burdenShapeMode == BurdenShapeMode.V_COKE_ENCLOSED) 0.06f else 0.18f
+            )
         }
 
-        // Normalize area-weighted average to match inputs.oreToCokeRatio
+        // Normalize area-weighted average to match effectiveOreToCoke
         var weightedSum = 0f
         var weightTotal = 0f
         for (i in 0 until bins) {
@@ -1079,7 +1110,7 @@ object BlastFurnacePhysicsEngine {
             weightedSum += rawOreCoke[i] * ringWeight
             weightTotal += ringWeight
         }
-        val scaleOC = inputs.oreToCokeRatio / (weightedSum / weightTotal).coerceAtLeast(0.1f)
+        val scaleOC = effectiveOreToCoke / (weightedSum / weightTotal).coerceAtLeast(0.1f)
 
         val localOC = FloatArray(bins)
         val localVoidage = FloatArray(bins)
@@ -1089,17 +1120,18 @@ object BlastFurnacePhysicsEngine {
 
         for (i in 0 until bins) {
             val r = i.toFloat() / (bins - 1)
-            val oc = (rawOreCoke[i] * scaleOC).coerceIn(0.45f, 6.8f)
+            val minOcFloor = if (inputs.burdenShapeMode == BurdenShapeMode.V_COKE_ENCLOSED) 0.08f else 0.45f
+            val oc = (rawOreCoke[i] * scaleOC).coerceIn(minOcFloor, 7.5f)
             localOC[i] = oc
 
             // Local alternating ferrous vs coke volume fraction
             val ratioFC = (oc / blendedBulkDensity) / (1f / cokeBulkDensity)
-            val fFerrous = (ratioFC / (1f + ratioFC)).coerceIn(0.16f, 0.88f)
+            val fFerrous = (ratioFC / (1f + ratioFC)).coerceIn(0.06f, 0.88f)
             val fCoke = 1f - fFerrous
 
             // Packed-bed near-wall channeling voidage bump (within ~1.5 particle diameters of stave)
             val wallVoidBump = 0.032f * exp(-((1f - r) / 0.08f).pow(2))
-            val eps = (baseBurdenVoidage + (inputs.oreToCokeRatio - oc) * 0.028f + wallVoidBump)
+            val eps = (baseBurdenVoidage + (effectiveOreToCoke - oc) * 0.028f + wallVoidBump)
                 .coerceIn(0.20f, 0.66f)
             localVoidage[i] = eps
 
@@ -1157,14 +1189,26 @@ object BlastFurnacePhysicsEngine {
         val meanU = (uWeighted / areaWeight).coerceAtLeast(0.01f)
 
         val nodes = ArrayList<RadialBurdenNode>(bins)
-        val batchScale = (inputs.batchWeightTons / 45f).coerceIn(0.55f, 1.85f)
+        val ferrousBatchScale = (inputs.ferrousBatchTons / 35.7f).coerceIn(0.35f, 2.6f)
+        val cokeBatchScale = (inputs.cokeBatchTons / 9.3f).coerceIn(0.35f, 2.6f)
         for (i in 0 until bins) {
             val r = i.toFloat() / (bins - 1)
             val oc = localOC[i]
             val voidage = localVoidage[i]
             val gasRatio = (u[i] / meanU).coerceIn(0.35f, 2.55f)
-            val cokeThick = (500f * batchScale * (3.85f / oc.coerceAtLeast(0.6f)).pow(0.45f)).coerceIn(200f, 1200f)
-            val oreThick = (cokeThick * (oc / 2.2f)).coerceIn(130f, 1100f)
+            val cokeThick = (
+                500f * cokeBatchScale *
+                    (effectiveOreToCoke.coerceAtLeast(0.5f) / oc.coerceAtLeast(0.18f)).pow(0.28f)
+                ).coerceIn(180f, 1500f)
+            val oreThick = if (inputs.burdenShapeMode == BurdenShapeMode.V_COKE_ENCLOSED) {
+                val centerTaper = (1f - exp(-((r / 0.22f).pow(3.2f))))
+                val wallTaper = (1f - 0.94f * exp(-(((1f - r) / 0.10f).pow(3.2f))))
+                (520f * ferrousBatchScale * (oc / effectiveOreToCoke.coerceAtLeast(0.5f)).pow(0.70f) *
+                    centerTaper * wallTaper).coerceIn(15f, 1400f)
+            } else {
+                (520f * ferrousBatchScale * (oc / effectiveOreToCoke.coerceAtLeast(0.5f)).pow(0.75f))
+                    .coerceIn(120f, 1400f)
+            }
             val radialTopTemp = (meanTopTempC * (0.62f + 0.55f * gasRatio) - r * 32f).coerceIn(85f, 640f)
 
             nodes.add(

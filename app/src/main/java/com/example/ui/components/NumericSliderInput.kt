@@ -178,7 +178,7 @@ fun DualSliderNumberRow(
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
                 ),
                 modifier = Modifier
-                    .width(126.dp)
+                    .width(112.dp)
                     .defaultMinSize(minHeight = 48.dp)
                     .onFocusChanged { focusState ->
                         val wasFocused = isFocused

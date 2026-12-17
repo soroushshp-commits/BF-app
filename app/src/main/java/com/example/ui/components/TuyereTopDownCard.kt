@@ -7,14 +7,18 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +44,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.simulation.BlastFurnaceInputs
@@ -56,6 +61,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TuyereTopDownView(
     inputs: BlastFurnaceInputs,
@@ -71,7 +77,7 @@ fun TuyereTopDownView(
     var lastSelectedTuyere by remember { mutableIntStateOf(0) }
 
     val textMeasurer = rememberTextMeasurer()
-    val labelStyle = TextStyle(
+    val baseLabelStyle = TextStyle(
         color = MaterialTheme.colorScheme.onSurface,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold
@@ -79,29 +85,34 @@ fun TuyereTopDownView(
     val outlineColor = MaterialTheme.colorScheme.outline
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Header + Quick Patterns
+    @Composable
+    fun HeaderRow(compact: Boolean) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                 Text(
-                    text = "Top-Down Tuyere Ring (${snapshot.activeTuyereCount}/26 Active)",
+                    text = if (compact) {
+                        "Tuyere Ring (${snapshot.activeTuyereCount}/26 Active)"
+                    } else {
+                        "Top-Down Tuyere Ring (${snapshot.activeTuyereCount}/26 Active)"
+                    },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "Tap any tuyere #1–#26 to open/plug • Area ${String.format("%.3f", snapshot.totalTuyereAreaM2)} m²",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!compact) {
+                    Text(
+                        text = "Tap any tuyere #1–#26 to open/plug • Area ${String.format("%.3f", snapshot.totalTuyereAreaM2)} m²",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -123,12 +134,12 @@ fun TuyereTopDownView(
                 )
             }
         }
+    }
 
-        // Top-Down Interactive Hearth & 26-Tuyere Raceway Canvas
+    @Composable
+    fun TuyereRingCanvasBox(modifier: Modifier = Modifier) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
+            modifier = modifier
                 .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f))
         ) {
@@ -144,7 +155,7 @@ fun TuyereTopDownView(
                             val dx = offset.x - cx
                             val dy = offset.y - cy
                             val dist = hypot(dx, dy)
-                            val outerLimit = minDim * 0.49f
+                            val outerLimit = minDim * 0.495f
                             val innerLimit = minDim * 0.14f
                             if (dist in innerLimit..outerLimit) {
                                 var angle = atan2(dy, dx) + (PI.toFloat() / 2f)
@@ -160,19 +171,22 @@ fun TuyereTopDownView(
                 val cx = size.width * 0.5f
                 val cy = size.height * 0.5f
                 val minDim = minOf(size.width, size.height)
+                val minDimDp = (minDim / density).coerceAtLeast(120f)
+                val scaledFontSp = (minDimDp * 0.028f).coerceIn(7.5f, 10.5f).sp
+                val dynamicLabelStyle = baseLabelStyle.copy(fontSize = scaledFontSp)
 
-                val bustleRadius = minDim * 0.435f
-                val hearthWallRadius = minDim * 0.355f
+                val bustleRadius = minDim * 0.425f
+                val hearthWallRadius = minDim * 0.345f
                 val deadmanRadius = hearthWallRadius * 0.52f
                 val nozzleInnerRadius = hearthWallRadius * 0.89f
-                val labelRingRadius = minDim * 0.468f
+                val labelRingRadius = minDim * 0.464f
 
                 // Bustle Main Air Ring
                 drawCircle(
                     color = TelemetryCyan.copy(alpha = 0.28f),
                     radius = bustleRadius,
                     center = Offset(cx, cy),
-                    style = Stroke(width = 6f)
+                    style = Stroke(width = (minDim * 0.008f).coerceIn(3f, 6.5f))
                 )
 
                 // Hearth Wall (10.5 m ID)
@@ -185,7 +199,7 @@ fun TuyereTopDownView(
                     color = outlineColor.copy(alpha = 0.85f),
                     radius = hearthWallRadius,
                     center = Offset(cx, cy),
-                    style = Stroke(width = 3.5f)
+                    style = Stroke(width = (minDim * 0.005f).coerceIn(2f, 4f))
                 )
 
                 // Packed Deadman Core (colored by Deadman Voidage & Temperature)
@@ -234,7 +248,7 @@ fun TuyereTopDownView(
                             color = MoltenAmber,
                             start = pBustle,
                             end = pNozzleTip,
-                            strokeWidth = (3.4f * diaScale).coerceIn(2.2f, 6.2f),
+                            strokeWidth = (minDim * 0.0048f * diaScale).coerceIn(1.8f, 6.2f),
                             cap = StrokeCap.Round
                         )
 
@@ -247,7 +261,7 @@ fun TuyereTopDownView(
                             cx + ux * (nozzleInnerRadius - flameReachPx * 0.48f),
                             cy + uy * (nozzleInnerRadius - flameReachPx * 0.48f)
                         )
-                        val halfFlare = (minDim * 0.025f * diaScale).coerceIn(5f, 16f)
+                        val halfFlare = (minDim * 0.024f * diaScale).coerceIn(4f, 16f)
                         val plumePath = Path().apply {
                             moveTo(pNozzleTip.x, pNozzleTip.y)
                             lineTo(plumeMid.x + px * halfFlare, plumeMid.y + py * halfFlare)
@@ -264,7 +278,7 @@ fun TuyereTopDownView(
                                     MoltenAmber.copy(alpha = 0.18f)
                                 ),
                                 center = pNozzleTip,
-                                radius = (flameReachPx * 1.15f).coerceAtLeast(16f)
+                                radius = (flameReachPx * 1.15f).coerceAtLeast(14f)
                             )
                         )
                     } else {
@@ -273,22 +287,20 @@ fun TuyereTopDownView(
                             color = HearthCrimson.copy(alpha = 0.7f),
                             start = pBustle,
                             end = pWall,
-                            strokeWidth = 2.4f,
+                            strokeWidth = (minDim * 0.0034f).coerceIn(1.5f, 2.8f),
                             cap = StrokeCap.Round
                         )
                         drawCircle(
                             color = HearthCrimson,
-                            radius = 4.2f,
+                            radius = (minDim * 0.006f).coerceIn(2.6f, 4.5f),
                             center = pWall
                         )
                     }
 
                     // Selectable Tuyere Port Marker on Bustle Ring
-                    val markerColor = when {
-                        isWorking -> MoltenOrange
-                        else -> HearthCrimson
-                    }
-                    val ringRadius = if (i == lastSelectedTuyere) 7.5f else 5.8f
+                    val markerColor = if (isWorking) MoltenOrange else HearthCrimson
+                    val baseR = (minDim * 0.0085f).coerceIn(3.8f, 6.2f)
+                    val ringRadius = if (i == lastSelectedTuyere) baseR * 1.28f else baseR
                     drawCircle(
                         color = if (isWorking) markerColor else Color(0xFF1F2937),
                         radius = ringRadius,
@@ -303,13 +315,13 @@ fun TuyereTopDownView(
 
                     // Number every tuyere (#1..#26)
                     val labelText = "${i + 1}"
-                    val measured = textMeasurer.measure(labelText, labelStyle)
+                    val measured = textMeasurer.measure(labelText, dynamicLabelStyle)
                     val lx = cx + ux * labelRingRadius - measured.size.width * 0.5f
                     val ly = cy + uy * labelRingRadius - measured.size.height * 0.5f
                     drawText(
                         textLayoutResult = measured,
                         topLeft = Offset(lx, ly),
-                        color = if (isWorking) labelStyle.color else HearthCrimson
+                        color = if (isWorking) dynamicLabelStyle.color else HearthCrimson
                     )
                 }
             }
@@ -336,51 +348,155 @@ fun TuyereTopDownView(
                 )
             }
         }
+    }
 
-        // Quick Tuyere Pattern Chips + Tuyere Diameter Control
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AssistChip(
-                onClick = { onSetTuyereStates(List(tuyereCount) { true }) },
-                modifier = Modifier.testTag("tuyere_preset_all_on"),
-                label = { Text("All 26 Open", style = MaterialTheme.typography.labelSmall) },
-                colors = AssistChipDefaults.assistChipColors(labelColor = EmeraldOptimal)
-            )
-            AssistChip(
-                onClick = { onSetTuyereStates(List(tuyereCount) { idx -> idx % 2 == 0 }) },
-                modifier = Modifier.testTag("tuyere_preset_alternate"),
-                label = { Text("Alternate (13)", style = MaterialTheme.typography.labelSmall) }
-            )
-            AssistChip(
-                onClick = {
-                    onSetTuyereStates(List(tuyereCount) { idx -> idx != 0 && idx != 13 })
-                },
-                modifier = Modifier.testTag("tuyere_preset_opposite_pair"),
-                label = { Text("Plug #1 & #14", style = MaterialTheme.typography.labelSmall) }
-            )
-            AssistChip(
-                onClick = {
-                    onSetTuyereStates(List(tuyereCount) { idx -> idx !in 0..5 })
-                },
-                modifier = Modifier.testTag("tuyere_preset_sector_plug"),
-                label = { Text("Plug Sector (6)", style = MaterialTheme.typography.labelSmall) },
-                colors = AssistChipDefaults.assistChipColors(labelColor = MoltenAmber)
-            )
+    @Composable
+    fun QuickPatternChips(wrapFlow: Boolean) {
+        if (wrapFlow) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                AssistChip(
+                    onClick = { onSetTuyereStates(List(tuyereCount) { true }) },
+                    modifier = Modifier.testTag("tuyere_preset_all_on"),
+                    label = { Text("All 26 Open", style = MaterialTheme.typography.labelSmall) },
+                    colors = AssistChipDefaults.assistChipColors(labelColor = EmeraldOptimal)
+                )
+                AssistChip(
+                    onClick = { onSetTuyereStates(List(tuyereCount) { idx -> idx % 2 == 0 }) },
+                    modifier = Modifier.testTag("tuyere_preset_alternate"),
+                    label = { Text("Alternate (13)", style = MaterialTheme.typography.labelSmall) }
+                )
+                AssistChip(
+                    onClick = { onSetTuyereStates(List(tuyereCount) { idx -> idx != 0 && idx != 13 }) },
+                    modifier = Modifier.testTag("tuyere_preset_opposite_pair"),
+                    label = { Text("Plug #1 & #14", style = MaterialTheme.typography.labelSmall) }
+                )
+                AssistChip(
+                    onClick = { onSetTuyereStates(List(tuyereCount) { idx -> idx !in 0..5 }) },
+                    modifier = Modifier.testTag("tuyere_preset_sector_plug"),
+                    label = { Text("Plug Sector (6)", style = MaterialTheme.typography.labelSmall) },
+                    colors = AssistChipDefaults.assistChipColors(labelColor = MoltenAmber)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AssistChip(
+                    onClick = { onSetTuyereStates(List(tuyereCount) { true }) },
+                    modifier = Modifier.testTag("tuyere_preset_all_on"),
+                    label = { Text("All 26 Open", style = MaterialTheme.typography.labelSmall) },
+                    colors = AssistChipDefaults.assistChipColors(labelColor = EmeraldOptimal)
+                )
+                AssistChip(
+                    onClick = { onSetTuyereStates(List(tuyereCount) { idx -> idx % 2 == 0 }) },
+                    modifier = Modifier.testTag("tuyere_preset_alternate"),
+                    label = { Text("Alternate (13)", style = MaterialTheme.typography.labelSmall) }
+                )
+                AssistChip(
+                    onClick = { onSetTuyereStates(List(tuyereCount) { idx -> idx != 0 && idx != 13 }) },
+                    modifier = Modifier.testTag("tuyere_preset_opposite_pair"),
+                    label = { Text("Plug #1 & #14", style = MaterialTheme.typography.labelSmall) }
+                )
+                AssistChip(
+                    onClick = { onSetTuyereStates(List(tuyereCount) { idx -> idx !in 0..5 }) },
+                    modifier = Modifier.testTag("tuyere_preset_sector_plug"),
+                    label = { Text("Plug Sector (6)", style = MaterialTheme.typography.labelSmall) },
+                    colors = AssistChipDefaults.assistChipColors(labelColor = MoltenAmber)
+                )
+            }
         }
+    }
 
-        DualSliderNumberRow(
-            label = "Tuyere Nozzle Diameter",
-            unit = "mm",
-            value = inputs.tuyereDiameterMm,
-            valueRange = 60f..220f,
-            decimals = 0,
-            accent = MoltenOrange,
-            testTag = "slider_tuyere_diameter_topdown",
-            onValueChange = onUpdateTuyereDiameter
-        )
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isLandscapeCompact = maxHeight < 430.dp && maxWidth >= 340.dp
+
+        if (isLandscapeCompact) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1.08f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HeaderRow(compact = true)
+                    TuyereRingCanvasBox(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(0.92f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Tap ring #1–#26 • Area ${String.format("%.3f", snapshot.totalTuyereAreaM2)} m² • Jet ${String.format("%.2f", snapshot.racewayPenetrationM)}m • DM ε ${String.format("%.1f", snapshot.deadmanVoidage * 100f)}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    QuickPatternChips(wrapFlow = true)
+
+                    DualSliderNumberRow(
+                        label = "Tuyere Nozzle Diameter",
+                        unit = "mm",
+                        value = inputs.tuyereDiameterMm,
+                        valueRange = 60f..220f,
+                        decimals = 0,
+                        accent = MoltenOrange,
+                        testTag = "slider_tuyere_diameter_topdown",
+                        onValueChange = onUpdateTuyereDiameter
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HeaderRow(compact = false)
+                TuyereRingCanvasBox(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+                QuickPatternChips(wrapFlow = false)
+                DualSliderNumberRow(
+                    label = "Tuyere Nozzle Diameter",
+                    unit = "mm",
+                    value = inputs.tuyereDiameterMm,
+                    valueRange = 60f..220f,
+                    decimals = 0,
+                    accent = MoltenOrange,
+                    testTag = "slider_tuyere_diameter_topdown",
+                    onValueChange = onUpdateTuyereDiameter
+                )
+            }
+        }
     }
 }

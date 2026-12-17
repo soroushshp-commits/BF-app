@@ -365,6 +365,58 @@ class BlastFurnacePhysicsTest {
         assertEquals(100f, hmSum, 0.2f)
         assertEquals(100f, cokeOutSum, 0.2f)
     }
+
+    @Test
+    fun `v-coke-enclosed surrounds ferrous lens with coke at center and wall and separate batches scale layer thickness`() {
+        val enclosed = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(burdenShapeMode = BurdenShapeMode.V_COKE_ENCLOSED),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        val radial = enclosed.radialBurdenProfile
+        assertEquals(13, radial.size)
+        val centerNode = radial.first()
+        val midLensNode = radial[radial.size / 2]
+        val wallNode = radial.last()
+
+        // V-shape stockline: center is deeper (higher positive offset) than wall
+        assertTrue(centerNode.stocklineOffsetM > wallNode.stocklineOffsetM)
+        // Ferrous lens peaks in mid-annulus while both center AND wall remain coke-rich (low O/C & thin ore)
+        assertTrue(midLensNode.localOreToCoke > centerNode.localOreToCoke * 2f)
+        assertTrue(midLensNode.localOreToCoke > wallNode.localOreToCoke * 2f)
+        assertTrue(midLensNode.oreLayerThicknessMm > centerNode.oreLayerThicknessMm * 3f)
+        assertTrue(midLensNode.oreLayerThicknessMm > wallNode.oreLayerThicknessMm * 3f)
+        assertEquals(CohesiveZoneShape.INVERTED_V, enclosed.cohesiveZoneShape)
+
+        // Separate Ferrous vs Coke Charge Batches scale their own layer thicknesses
+        val heavyFerrous = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(ferrousBatchTons = 60.0f, cokeBatchTons = 9.3f),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+        val heavyCoke = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(ferrousBatchTons = 35.7f, cokeBatchTons = 18.0f),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+        val base = BlastFurnacePhysicsEngine.step(
+            previous = SimulationSnapshot(),
+            inputs = BlastFurnaceInputs(),
+            dtSec = 0.25f,
+            isInitial = true
+        )
+
+        val midIdx = 6
+        assertTrue(heavyFerrous.radialBurdenProfile[midIdx].oreLayerThicknessMm > base.radialBurdenProfile[midIdx].oreLayerThicknessMm)
+        assertTrue(heavyCoke.radialBurdenProfile[midIdx].cokeLayerThicknessMm > base.radialBurdenProfile[midIdx].cokeLayerThicknessMm)
+        val heavyInputs = BlastFurnaceInputs(ferrousBatchTons = 60.0f, cokeBatchTons = 9.3f)
+        assertEquals(69.3f, heavyInputs.totalChargeBatchTons, 0.01f)
+        assertEquals(60.0f / 9.3f, heavyInputs.batchOreToCokeRatio, 0.01f)
+    }
 }
 
 

@@ -9,17 +9,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.Category
@@ -86,21 +91,25 @@ fun FurnaceSimApp(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            val isWideScreen = maxWidth >= 760.dp
+            val isLandscape = maxWidth > maxHeight
+            val isCompactHeight = maxHeight < 520.dp
+            val useNavigationRail = maxWidth >= 600.dp || (isLandscape && maxWidth >= 520.dp)
+            val useDualPane = maxWidth >= 720.dp
 
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets.statusBars,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
                     TopTelemetryHeader(
                         state = state,
+                        compact = isCompactHeight,
                         onToggleRun = viewModel::toggleRunning,
                         onCycleSpeed = viewModel::cycleSimSpeed,
                         onToggleTheme = viewModel::toggleTheme
                     )
                 },
                 bottomBar = {
-                    if (!isWideScreen) {
+                    if (!useNavigationRail) {
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface,
                             windowInsets = WindowInsets.navigationBars
@@ -136,52 +145,77 @@ fun FurnaceSimApp(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    if (isWideScreen) {
+                    if (useNavigationRail) {
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                        ) {
-                            Spacer(modifier = Modifier.size(12.dp))
-                            AppDestination.entries.forEach { dest ->
-                                val selected = state.destination == dest
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectDestination(dest) },
-                                    modifier = Modifier.testTag("rail_item_${dest.name.lowercase()}"),
-                                    icon = {
-                                        Icon(
-                                            imageVector = destinationIcon(dest, selected),
-                                            contentDescription = dest.label
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = dest.label,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                            modifier = Modifier
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom)
                                 )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = if (isCompactHeight) 4.dp else 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 2.dp else 6.dp)
+                            ) {
+                                AppDestination.entries.forEach { dest ->
+                                    val selected = state.destination == dest
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { viewModel.selectDestination(dest) },
+                                        modifier = Modifier.testTag("rail_item_${dest.name.lowercase()}"),
+                                        icon = {
+                                            Icon(
+                                                imageVector = destinationIcon(dest, selected),
+                                                contentDescription = dest.label
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = dest.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
 
+                    val contentHorizontalInsets = if (useNavigationRail) {
+                        WindowInsetsSides.End + WindowInsetsSides.Bottom
+                    } else {
+                        WindowInsetsSides.Horizontal
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(contentHorizontalInsets))
+                            .padding(
+                                horizontal = if (isCompactHeight) 10.dp else 12.dp,
+                                vertical = if (isCompactHeight) 4.dp else 8.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 10.dp)
                     ) {
                         // Persistent KPI Ribbon & Diagnostic Status Banner
-                        KpiRibbon(snapshot = state.snapshot)
+                        KpiRibbon(
+                            snapshot = state.snapshot,
+                            compact = isCompactHeight
+                        )
 
                         // Main Content Area
-                        if (isWideScreen) {
-                            // Tablet / Foldable Dual-Pane Cockpit
+                        if (useDualPane) {
+                            // Tablet / Foldable / Landscape Dual-Pane Cockpit
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Box(modifier = Modifier.weight(1.1f).fillMaxHeight()) {
                                     when (state.destination) {
@@ -326,6 +360,7 @@ fun FurnaceSimApp(
 @Composable
 private fun TopTelemetryHeader(
     state: BlastFurnaceUiState,
+    compact: Boolean,
     onToggleRun: () -> Unit,
     onCycleSpeed: () -> Unit,
     onToggleTheme: () -> Unit
@@ -341,54 +376,57 @@ private fun TopTelemetryHeader(
         tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+            )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(
+                    horizontal = 14.dp,
+                    vertical = if (compact) 4.dp else 8.dp
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(if (compact) 30.dp else 36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.LocalFireDepartment,
                             contentDescription = "FurnaceSim",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(if (compact) 17.dp else 20.dp)
                         )
                     }
                 }
-                Column {
+                if (compact) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = "FurnaceSim",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
                         )
                         Text(
                             text = "t=${String.format("%.1f", state.snapshot.simTimeMin)}m",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
@@ -403,51 +441,90 @@ private fun TopTelemetryHeader(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                } else {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "FurnaceSim",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "t=${String.format("%.1f", state.snapshot.simTimeMin)}m",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColor)
+                            )
+                            Text(
+                                text = state.snapshot.status.headline,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Surface(
                     onClick = onCycleSpeed,
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                    modifier = Modifier.testTag("speed_toggle_button")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("speed_toggle_button")
                 ) {
                     Text(
                         text = "${state.simSpeedMultiplier}×",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(
+                            horizontal = 10.dp,
+                            vertical = if (compact) 5.dp else 8.dp
+                        )
                     )
                 }
 
                 IconButton(
                     onClick = onToggleRun,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("play_pause_button")
+                    modifier = Modifier.testTag("play_pause_button")
                 ) {
                     Icon(
                         imageVector = if (state.isRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (state.isRunning) "Pause simulation" else "Run simulation",
-                        tint = if (state.isRunning) MaterialTheme.colorScheme.primary else EmeraldOptimal
+                        tint = if (state.isRunning) MaterialTheme.colorScheme.primary else EmeraldOptimal,
+                        modifier = Modifier.size(if (compact) 20.dp else 24.dp)
                     )
                 }
 
                 IconButton(
                     onClick = onToggleTheme,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("theme_toggle_button")
+                    modifier = Modifier.testTag("theme_toggle_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Brightness4,
                         contentDescription = "Toggle theme",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(if (compact) 20.dp else 24.dp)
                     )
                 }
             }
@@ -456,16 +533,20 @@ private fun TopTelemetryHeader(
 }
 
 @Composable
-private fun KpiRibbon(snapshot: SimulationSnapshot) {
+private fun KpiRibbon(
+    snapshot: SimulationSnapshot,
+    compact: Boolean
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
     ) {
         KpiTile(
             label = "Hot Metal",
             value = "${String.format("%.1f", snapshot.hotMetalProductionTph)} t/h",
             sub = "${snapshot.hotMetalTempC.toInt()}°C",
             accent = MoltenOrange,
+            compact = compact,
             modifier = Modifier.weight(1f)
         )
         KpiTile(
@@ -473,6 +554,7 @@ private fun KpiRibbon(snapshot: SimulationSnapshot) {
             value = "${snapshot.racewayAdiabaticFlameTempC.toInt()}°C",
             sub = "${snapshot.racewayGasVelocityMs.toInt()} m/s",
             accent = MoltenAmber,
+            compact = compact,
             modifier = Modifier.weight(1f)
         )
         KpiTile(
@@ -480,6 +562,7 @@ private fun KpiRibbon(snapshot: SimulationSnapshot) {
             value = "${snapshot.totalPressureDropKPa.toInt()} kPa",
             sub = "P₀ ${snapshot.blastPressureKPa.toInt()}",
             accent = if (snapshot.totalPressureDropKPa >= 185f) HearthCrimson else TelemetryCyan,
+            compact = compact,
             modifier = Modifier.weight(1f)
         )
         KpiTile(
@@ -487,6 +570,7 @@ private fun KpiRibbon(snapshot: SimulationSnapshot) {
             value = "${String.format("%.1f", snapshot.gasUtilizationEtaCo)}%",
             sub = "Slag ${snapshot.slagRateKgPerTHM.toInt()}",
             accent = EmeraldOptimal,
+            compact = compact,
             modifier = Modifier.weight(1f)
         )
     }
@@ -498,37 +582,64 @@ private fun KpiTile(
     value: String,
     sub: String,
     accent: Color,
+    compact: Boolean,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = accent,
-                maxLines = 1
-            )
-            Text(
-                text = sub,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+        if (compact) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = accent,
+                    maxLines = 1
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = accent,
+                    maxLines = 1
+                )
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

@@ -336,7 +336,8 @@ private fun CalculatedOutputPreviewCard(snapshot: SimulationSnapshot) {
                 Text(
                     text = "Calculated Output Compositions",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
                 Text(
                     text = "${String.format("%.1f", snapshot.hotMetalProductionTph)} t/h HM",
@@ -434,7 +435,8 @@ private fun FerrousBlendCard(
                 Text(
                     text = "Ferrous & Mn Burden Blend (Unlinked)",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
                 Text(
                     text = "Sum ${String.format("%.1f", mats.totalBlendSharePct)}% • Fe ${String.format("%.1f", blendedFe)}%",
@@ -1376,7 +1378,8 @@ private fun OtherRemainderBadge(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+            color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
         )
         Text(
             text = valueText,
